@@ -1135,21 +1135,48 @@ module BVOps = struct
       (* Should be caught by EC typechecking + binding correctness *)
       | _ -> assert false
     end
-    | `Extract ((_, Some _), (_, Some w_out), aligned) -> begin
+    | `Extract ((_, Some _), (_, Some w_out), (_, Some unit)) -> begin
       match args with
       | [`Circuit ({cval = {type_ = CBitstring _; _}; _} as c); `Constant i] ->
-        circuit_slice ~size:w_out c ((if aligned then w_out else 1) * to_int i)
+        (* the offset is counted in units of [unit] bits *)
+        circuit_slice ~size:w_out c (unit * to_int i)
       (* Should be caught by EC typechecking + binding correctness *)
       | _ -> assert false
     end
-    | `Insert ((_, Some _), (_, Some _)) -> begin
+    | `Insert ((_, Some _), (_, Some _), (_, Some unit)) -> begin
       match args with
       | [
        `Circuit ({cval = {type_ = CBitstring _; _}; _} as orig_c);
        `Constant i;
        `Circuit ({cval = {type_ = CBitstring _; _}; _} as new_c);
       ] ->
-        circuit_slice_insert orig_c (to_int i) new_c
+        (* the offset is counted in units of [unit] bits *)
+        circuit_slice_insert orig_c (unit * to_int i) new_c
+      (* Should be caught by EC typechecking + binding correctness *)
+      | _ -> assert false
+    end
+    | `BvOfList ((_, Some w_out), (_, Some _)) -> begin
+      match args with
+      | [`List cs] ->
+        (* concatenate the elements, then zero-pad / truncate to [w_out] *)
+        let regs =
+          List.map
+            (function
+              | {cval = {type_ = CBitstring _; reg}; _} -> reg
+              (* Should be caught by EC typechecking + binding correctness *)
+              | _ -> assert false)
+            cs
+        in
+        let reg = C.Reg.concat regs in
+        let len = C.Reg.length reg in
+        let reg =
+          if w_out <= len then C.Reg.truncate reg w_out
+          else C.Reg.append reg (C.of_int ~size:(w_out - len) 0)
+        in
+        {
+          cval = {reg; type_ = CBitstring w_out};
+          inputs = merge_inputs_list (List.map (fun (c : circuit) -> c.inputs) cs);
+        }
       (* Should be caught by EC typechecking + binding correctness *)
       | _ -> assert false
     end
@@ -1357,7 +1384,7 @@ module BVOps = struct
     | {
         kind =
           ( `ASliceGet _ | `ASliceSet _ | `Extract _ | `Insert _ | `Map _
-          | `AInit _ | `PAInit _ | `Get _ | `Init _ );
+          | `AInit _ | `PAInit _ | `Get _ | `Init _ | `BvOfList _ );
       }
     | _ ->
       assert false (* Should be guarded by call to op_is_bvop *)

@@ -3978,9 +3978,16 @@ let rec pp_theory ppe (fmt : Format.formatter) (path, cth) =
         | `PAInit   _            -> "painit"
         | `Extend  (_, _, false) -> "zextend"
         | `Extend  (_, _, true ) -> "sextend"
-        | `Extract  _            -> "extract"
-        | `Insert   _            -> "insert"
+        | `Extract (_, _, (_, Some 1))
+            when List.length op.types = 2 -> "extract"
+        | `Extract  _
+            when List.length op.types = 2 -> "aextract"
+        | `Extract  _            -> "uextract"
+        | `Insert   _
+            when List.length op.types = 2 -> "insert"
+        | `Insert   _            -> "uinsert"
         | `Concat   _            -> "concat"
+        | `BvOfList _            -> "oflist"
         | `Truncate _            -> "truncate"
         | `A2B      _            -> "a2b"
         | `B2A      _            -> "b2a"
