@@ -2166,13 +2166,28 @@ and transmod_body ~attop (env : EcEnv.env) x params (me:pmodule_expr) =
     let extraparams = me.me_params in
     let allparams = stparams @ extraparams in
 
+    (* A procedure of the alias is a call to the same procedure of the
+       target, applied to the remaining parameters. Its oracle infos
+       are computed from this call, as for a structure: the oracle
+       infos of the target do not see the calls that reach the
+       parameters of the alias through the arguments of the target. *)
+    let me_oinfos =
+      let env = EcEnv.Mod.bind_params extraparams env in
+      let mp  = EcPath.m_apply mp (List.map (mident -| fst) extraparams) in
+      let entries =
+        List.map
+          (fun (Tys_function fs) ->
+            (fs.fs_name, [EcPath.xpath mp fs.fs_name]))
+          me.me_sig_body in
+      get_oi_calls_of_entries env allparams entries in
+
     let me = {
         me_name     = x.pl_desc;
         me_body     = ME_Alias (arity,mp);
         me_params   = allparams;
         me_sig_body = me.me_sig_body;
         me_comps    = me.me_comps;
-        me_oinfos   = me.me_oinfos;
+        me_oinfos;
       } in
     me
   | Pm_struct ps ->
@@ -2458,40 +2473,49 @@ and transmod_body ~attop (env : EcEnv.env) x params (me:pmodule_expr) =
 (* -------------------------------------------------------------------- *)
 (* Module parameters must have been added to the environment            *)
 and get_oi_calls env (params, items) =
+  let entries = List.filter_map (function
+    | MI_Module  _ | MI_Variable _ -> None
+    | MI_Function f ->
+      let calls =
+        match f.f_def with
+        | FBalias f -> [f]
+        | FBdef def -> def.f_uses.us_calls
+        | FBabs oi  -> OI.allowed oi in
+      Some (f.f_name, calls)) items in
+
+  get_oi_calls_of_entries env params entries
+
+(* -------------------------------------------------------------------- *)
+(* The oracle infos of procedures that make the calls [entries]: all  *)
+(* the procedures that these calls reach, transitively, whose functor *)
+(* is one of [params]. Module parameters must have been added to the  *)
+(* environment.                                                        *)
+and get_oi_calls_of_entries env params entries =
   let mparams =
     let mparams = List.map (mident -| fst) params in
     Sm.of_list mparams in
 
-  let comp_oi oi it = match it with
-    | MI_Module  _ | MI_Variable _ -> oi
-    | MI_Function f ->
-      let rec f_call c f =
-        let f = NormMp.norm_xfun env f in
-        if EcPath.Sx.mem f c then c
-        else
-          let c = EcPath.Sx.add f c in
-          let fun_ = EcEnv.Fun.by_xpath f env in
-          match fun_.f_def with
-          | FBalias _ -> assert false
-          | FBdef def -> List.fold_left f_call c def.f_uses.us_calls
-          | FBabs oi  ->
-            List.fold_left f_call c (OI.allowed oi) in
+  let rec f_call c f =
+    let f = NormMp.norm_xfun env f in
+    if EcPath.Sx.mem f c then c
+    else
+      let c = EcPath.Sx.add f c in
+      let fun_ = EcEnv.Fun.by_xpath f env in
+      match fun_.f_def with
+      | FBalias _ -> assert false
+      | FBdef def -> List.fold_left f_call c def.f_uses.us_calls
+      | FBabs oi  ->
+        List.fold_left f_call c (OI.allowed oi) in
 
-      let all_calls =
-        match f.f_def with
-        | FBalias f -> f_call EcPath.Sx.empty f
-        | FBdef def ->
-          List.fold_left f_call EcPath.Sx.empty def.f_uses.us_calls
-        | FBabs oi ->
-          List.fold_left f_call EcPath.Sx.empty (OI.allowed oi) in
-      let filter f =
-        let ftop = EcPath.m_functor f.EcPath.x_top in
-        Sm.mem ftop mparams in
+  let filter f =
+    let ftop = EcPath.m_functor f.EcPath.x_top in
+    Sm.mem ftop mparams in
+
+  List.fold_left (fun oi (name, calls) ->
+      let all_calls = List.fold_left f_call EcPath.Sx.empty calls in
       let calls = List.filter filter (EcPath.Sx.elements all_calls) in
-
-      Msym.add f.f_name (OI.mk calls) oi in
-
-  List.fold_left comp_oi Msym.empty items
+      Msym.add name (OI.mk calls) oi)
+    Msym.empty entries
 
 (* -------------------------------------------------------------------- *)
 and transstruct
