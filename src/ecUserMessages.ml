@@ -225,6 +225,20 @@ end = struct
     | FXE_MatchDupBranches ->
         msg "this pattern matching contains duplicated branches"
 
+    | FXE_MatchRedundant ->
+        msg "this branch is unreachable: its pattern is covered by the previous ones"
+
+    | FXE_MatchNested ->
+        msg "nested patterns are not supported here"
+
+    | FXE_MatchBoolean ->
+        msg "boolean constants cannot be used in patterns: \
+             `bool' is not a datatype"
+
+    | FXE_MatchRootBinder x ->
+        msg "the variable `%s' cannot be bound here: in a statement, a pattern \
+             variable must occur below a constructor" x
+
     | FXE_MatchPartial ids ->
         msg "this pattern matching is non-exhaustive, %a %s missing"
           (EcPrinting.pp_list ",@ " pp_symbol) ids

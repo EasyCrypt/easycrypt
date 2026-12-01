@@ -109,6 +109,10 @@ type fxerror =
 | FXE_MatchParamsUnk
 | FXE_MatchNonLinear
 | FXE_MatchDupBranches
+| FXE_MatchRedundant
+| FXE_MatchNested
+| FXE_MatchBoolean
+| FXE_MatchRootBinder of symbol
 | FXE_MatchPartial of symbol list
 | FXE_FixPartial of EcPath.path list list
 | FXE_FixRedundant of fix_match
@@ -1361,13 +1365,193 @@ let trans_record env ue (subtt, proj) (loc, b, fields) =
     (ctor, fields, (rtvi, reccty))
 
 (* -------------------------------------------------------------------- *)
-let trans_branch ~loc env ue gindty ((pb, body) : ppattern * _) =
-  match pb with
-  | PPAny -> (None, body)
+(* Pattern matching                                                     *)
+(*                                                                      *)
+(* Patterns can be nested and can destructure tuples and records.  The  *)
+(* core language only knows about flat matches (one branch per          *)
+(* constructor of a datatype, whose arguments are bound to variables):  *)
+(* nested patterns are compiled here to nested flat matches.            *)
+
+(* Typed patterns *)
+type tpattern =
+  | TPAny
+  | TPVar    of EcIdent.t * ty
+  | TPAs     of tpattern * EcIdent.t * ty
+  | TPCtor   of tpctor * tpattern list
+  | TPTuple  of (tpattern * ty) list
+  | TPRecord of tprecord * (symbol * tpattern * ty) list
+
+and tpctor = {
+  tpc_ind   : EcPath.path;          (* path of the datatype    *)
+  tpc_index : int;                  (* index of the ctor       *)
+  tpc_ty    : ty;                   (* type of matched values  *)
+}
+
+and tprecord = {
+  tpr_path : EcPath.path;           (* path of the record type *)
+  tpr_tvi  : ty list;
+  tpr_ty   : ty;                    (* type of matched values  *)
+}
+
+(* -------------------------------------------------------------------- *)
+let pattern_head_ty (env : EcEnv.env) (ue : EcUnify.unienv) (ty : ty) =
+  EcEnv.ty_hnorm (ty_subst (Tuni.subst (UE.assubst ue)) ty) env
+
+(* -------------------------------------------------------------------- *)
+(* Flatten the arguments of a constructor pattern, for the contexts in
+   which nested patterns are not supported. *)
+let flat_pattern_args (env : EcEnv.env) (args : ppattern list) : osymbol list =
+  let for1 (p : ppattern) =
+    match unloc p with
+    | PPAny ->
+        mk_loc p.pl_loc None
+    | PPApp (({ pl_desc = ([], x); pl_loc = xloc }, None), [])
+        when EcIo.is_sym_ident x ->
+        mk_loc p.pl_loc (Some (mk_loc xloc x))
+    | _ ->
+        tyerror p.pl_loc env (InvalidMatch FXE_MatchNested)
+  in List.map for1 args
+
+(* -------------------------------------------------------------------- *)
+let rec trans_pattern
+  ~(top : bool)
+   (env : EcEnv.env)
+   (ue  : EcUnify.unienv)
+   (bds : Ssym.t ref)
+   (p   : ppattern)
+   (ty  : ty)
+: tpattern
+=
+  let bind (x : psymbol) =
+    if Ssym.mem (unloc x) !bds then
+      tyerror x.pl_loc env (InvalidMatch FXE_MatchNonLinear);
+    bds := Ssym.add (unloc x) !bds;
+    EcIdent.create (unloc x) in
+
+  match unloc p with
+  | PPAny ->
+    TPAny
+
+  | PPAs (sp, x) ->
+    let sp = trans_pattern ~top env ue bds sp ty in
+    TPAs (sp, bind x, ty)
+
+  | PPTuple ps ->
+    let tys = List.map (fun _ -> UE.fresh ue) ps in
+    unify_or_fail env ue p.pl_loc ~expct:(ttuple tys) ty;
+    let for1 sp sty = (trans_pattern ~top:false env ue bds sp sty, sty) in
+    TPTuple (List.map2 for1 ps tys)
+
+  | PPRecord fields ->
+    (* Use the expected type, when known, to select the fields *)
+    let expected =
+      match (pattern_head_ty env ue ty).ty_node with
+      | Tconstr (recp, _) -> Some recp
+      | _ -> None in
+
+    let fields =
+      let for1 ((name, sp) : pqsymbol * ppattern) =
+        let filter = fun _ op -> EcDecl.is_proj op in
+        let fds    = EcUnify.select_op ~filter None env (unloc name) ue ([], None) in
+        let fds_for_ty =
+          let for1 ((fp, _), _, _, _) =
+            let field = EcEnv.Op.by_path fp env in
+            let (recp, _, _) = EcDecl.operator_as_proj field in
+            match expected with
+            | Some p -> EcPath.p_equal recp p
+            | None   -> false
+          in List.filter for1 fds in
+        let fds = if List.is_empty fds_for_ty then fds else fds_for_ty in
+          match List.ohead fds with
+          | None ->
+              tyerror name.pl_loc env (UnknownRecFieldName (unloc name))
+
+          | Some ((fp, _tvi), _opty, subue, _) ->
+              let field = oget (EcEnv.Op.by_path_opt fp env) in
+              let (recp, fieldidx, _) = EcDecl.operator_as_proj field in
+                EcUnify.UniEnv.restore ~src:subue ~dst:ue;
+                ((recp, fieldidx), sp)
+      in List.map for1 fields in
+
+    let recp =
+      match Sp.elements (Sp.of_list (List.map (fst -| fst) fields)) with
+      | []        -> assert false
+      | [recp]    -> recp
+      | p1::p2::_ -> tyerror p.pl_loc env (MixingRecFields (p1, p2)) in
+
+    let recty  = oget (EcEnv.Ty.by_path_opt recp env) in
+    let rec_   = snd (oget (EcDecl.tydecl_as_record recty)) in
+    let reccty = tconstr recp (List.map tvar recty.tyd_params) in
+    let reccty, rectvi = EcUnify.UniEnv.openty ue recty.tyd_params None reccty in
+
+    unify_or_fail env ue p.pl_loc ~expct:reccty ty;
+
+    let fields =
+      List.fold_left
+        (fun map ((_, idx), sp) ->
+           if Mint.mem idx map then
+             let name = fst (List.nth rec_ idx) in
+             tyerror p.pl_loc env (DuplicatedRecFieldName name)
+           else Mint.add idx sp map)
+        Mint.empty fields in
+
+    let fields =
+      List.mapi (fun i (name, fty) ->
+        let fty, _ =
+          EcUnify.UniEnv.openty ue recty.tyd_params
+            (Some (EcUnify.TVIunamed rectvi)) fty in
+        let sp =
+          match Mint.find_opt i fields with
+          | None    -> TPAny
+          | Some sp -> trans_pattern ~top:false env ue bds sp fty in
+        (name, sp, fty)) rec_ in
+
+    TPRecord ({ tpr_path = recp; tpr_tvi = rectvi; tpr_ty = reccty; }, fields)
+
   | PPApp ((cname, tvi), cargs) ->
     let filter = fun _ op -> EcDecl.is_ctor op in
     let tvi = tvi |> omap (transtvi env ue) in
     let cts = EcUnify.select_op ~filter tvi env (unloc cname) ue ([], None) in
+
+    (* Use the expected type, when known, to select the constructor *)
+    let expected =
+      match (pattern_head_ty env ue ty).ty_node with
+      | Tconstr (indp, _) -> `Constr indp
+      | Tunivar _ -> `Unknown
+      | _ -> `Other in
+
+    let cts_for_ty =
+      match expected with
+      | `Constr indp ->
+          let for1 ((cp, _), _, _, _) =
+            let ctor = EcEnv.Op.by_path cp env in
+            EcPath.p_equal (fst (EcDecl.operator_as_ctor ctor)) indp
+          in List.filter for1 cts
+      | `Unknown -> cts
+      | `Other -> [] in
+
+    (* A lone name that is not a constructor of the expected type is
+       a binder, except at the root of the pattern *)
+    let is_binder =
+         not top
+      && List.is_empty cargs
+      && Option.is_none tvi
+      && List.is_empty (fst (unloc cname))
+      && EcIo.is_sym_ident (snd (unloc cname))
+      && List.is_empty cts_for_ty in
+
+    if is_binder then begin
+      let x = snd (unloc cname) in
+
+      (* Booleans are not a datatype: [true] and [false] would be
+         binders that match any value *)
+      if List.mem x ["true"; "false"] then
+        tyerror cname.pl_loc env (InvalidMatch FXE_MatchBoolean);
+
+      TPVar (bind (mk_loc cname.pl_loc x), ty)
+    end else
+
+    let cts = if List.is_empty cts_for_ty then cts else cts_for_ty in
 
     match cts with
     | [] ->
@@ -1382,7 +1566,7 @@ let trans_branch ~loc env ue gindty ((pb, body) : ppattern * _) =
         let (indp, ctoridx) = EcDecl.operator_as_ctor ctor in
         let indty = oget (EcEnv.Ty.by_path_opt indp env) in
         let ind = (oget (EcDecl.tydecl_as_datatype indty)).tydt_ctors in
-        let ctorsym, ctorty = List.nth ind ctoridx in
+        let _ctorsym, ctorty = List.nth ind ctoridx in
 
         let args_exp = List.length ctorty in
         let args_got = List.length cargs in
@@ -1391,11 +1575,6 @@ let trans_branch ~loc env ue gindty ((pb, body) : ppattern * _) =
           tyerror cname.pl_loc env (InvalidMatch
             (FXE_CtorInvalidArity (snd (unloc cname), args_exp, args_got)))
         end;
-
-        let cargs_lin = List.pmap (fun o -> omap unloc (unloc o)) cargs in
-
-        if not (List.is_unique cargs_lin) then
-          tyerror cname.pl_loc env (InvalidMatch FXE_MatchNonLinear);
 
         EcUnify.UniEnv.restore ~src:subue ~dst:ue;
 
@@ -1407,61 +1586,368 @@ let trans_branch ~loc env ue gindty ((pb, body) : ppattern * _) =
         (try  EcUnify.unify env ue (toarrow ctorty pty) opty
          with EcUnify.UnificationFailure _ -> assert false);
 
-        unify_or_fail env ue loc ~expct:pty gindty;
+        unify_or_fail env ue p.pl_loc ~expct:pty ty;
 
-        let create o = EcIdent.create (omap_dfl unloc "_" o) in
-        let pvars = List.map (create -| unloc) cargs in
-        let pvars = List.combine pvars ctorty in
+        let cargs =
+          List.map2 (trans_pattern ~top:false env ue bds) cargs ctorty in
 
-        (Some (ctorsym, pvars), body)
+        TPCtor ({ tpc_ind = indp; tpc_index = ctoridx; tpc_ty = pty; }, cargs)
 
 (* -------------------------------------------------------------------- *)
-let trans_match ~loc env ue (gindty, gind) pbs =
-  let pbs = List.map (trans_branch ~loc env ue gindty) pbs in
+(* Operations on the terms (expressions or formulas) that are matched *)
+type 'tm pmops = {
+  pmo_local : EcIdent.t -> ty -> 'tm;
+  pmo_proj  : 'tm -> int -> ty -> 'tm;
+  pmo_field : 'tm -> EcPath.path -> ty list -> ty -> ty -> 'tm;
+}
 
-  let rec fill_branches tbl pbs =
-    match pbs with
+(* A variable bound by a pattern, with the term it stands for.
+
+   [pmb_root] is set when this term is computed from the matched term
+   itself, and not (only) from the variables bound by the flat matches. *)
+type 'tm pmbinding = {
+  pmb_id    : EcIdent.t;
+  pmb_ty    : ty;
+  pmb_value : 'tm;
+  pmb_root  : bool;
+}
+
+(* Decision trees: nested flat matches *)
+type ('tm, 'b) pmtree =
+  | PMLeaf   of 'tm pmbinding list * 'b
+  | PMSwitch of 'tm * ((EcIdent.t * ty) list * ('tm, 'b) pmtree) list
+
+type 'tm pmocc = {
+  oc_tm   : 'tm;
+  oc_ty   : ty;
+  oc_root : bool;
+}
+
+type ('tm, 'b) pmrow = {
+  pmr_pats  : tpattern list;
+  pmr_binds : 'tm pmbinding list;
+  pmr_body  : 'b;
+  pmr_index : int;
+}
+
+(* Witnesses of non-exhaustiveness *)
+type pmwitness = { pmw_repr : string; pmw_atomic : bool; }
+
+exception PMNonExhaustive of pmwitness list list
+
+module PMWitness = struct
+  let any = { pmw_repr = "_"; pmw_atomic = true; }
+
+  let arg (w : pmwitness) =
+    if w.pmw_atomic then w.pmw_repr else Format.sprintf "(%s)" w.pmw_repr
+
+  let ctor (name : symbol) (args : pmwitness list) =
+    match args with
     | [] ->
-      let missing =
-        List.filter_map
-          (fun (x, _) -> if Msym.mem x tbl then None else Some x)
-          gind.tydt_ctors in
-      if missing <> [] then
-        tyerror loc env (InvalidMatch (FXE_MatchPartial missing));
-      tbl
+        { pmw_repr = name; pmw_atomic = true; }
+    | [w1; w2] when not (EcIo.is_sym_ident name) ->
+        { pmw_repr   = Format.sprintf "%s %s %s" (arg w1) name (arg w2);
+          pmw_atomic = false; }
+    | _ ->
+        { pmw_repr   = String.concat " " (name :: List.map arg args);
+          pmw_atomic = false; }
 
-    | (None, body) :: pbs ->
-      if pbs <> [] then
-        tyerror loc env (InvalidMatch FXE_MatchDupBranches);
-      if List.for_all (fun (x, _) -> Msym.mem x tbl) gind.tydt_ctors then
-        tyerror loc env (InvalidMatch FXE_MatchDupBranches);
-      (* Fill the missing branches *)
-      let fill tbl (x, tys) =
-        if Msym.mem x tbl then tbl
-        else
-          Msym.add x (List.map (fun ty -> EcIdent.create "_", ty) tys, body) tbl in
-      List.fold_left fill tbl gind.tydt_ctors
+  let tuple (args : pmwitness list) =
+    if List.for_all (fun w -> w == any) args then any else
+      { pmw_repr   =
+          Format.sprintf "(%s)"
+            (String.concat ", " (List.map (fun w -> w.pmw_repr) args));
+        pmw_atomic = true; }
 
-    | (Some (x, bds), body) :: pbs ->
-      if Msym.mem x tbl then
-        tyerror loc env (InvalidMatch FXE_MatchDupBranches);
-      let tbl = Msym.add x (bds, body) tbl in
-      fill_branches tbl pbs
-  in
-  let tbl = fill_branches Msym.empty pbs in
-  List.map
-    (fun (x, _) -> Msym.find x tbl)
-    gind.tydt_ctors
+  let record (names : symbol list) (args : pmwitness list) =
+    let fields =
+      List.pmap
+        (fun (name, w) ->
+          if w == any then None else
+            Some (Format.sprintf "%s = %s" name w.pmw_repr))
+        (List.combine names args) in
+    if List.is_empty fields then any else
+      { pmw_repr   = Format.sprintf "{| %s |}" (String.concat "; " fields);
+        pmw_atomic = true; }
+end
 
 (* -------------------------------------------------------------------- *)
-let trans_if_match ~loc env ue (gindty, gind) (c, b1, b2) =
-  trans_match ~loc env ue (gindty, gind) [(c,b1); (PPAny, b2)]
+let pm_compile
+  (type tm)
+  (env  : EcEnv.env)
+  (ue   : EcUnify.unienv)
+  (ops  : tm pmops)
+  (used : bool array)
+  (bds  : Ssym.t)
+  (occs : tm pmocc list)
+  (rows : (tm, 'b) pmrow list)
+: (tm, 'b) pmtree
+=
+  (* [splice j xs ys] replaces the [j]-th element of [xs] with [ys] *)
+  let splice : 'a. int -> 'a list -> 'a list -> 'a list =
+    fun j xs ys -> List.take j xs @ ys @ List.drop (j+1) xs in
+
+  (* Inverse operation, on witnesses *)
+  let unsplice (j : int) (n : int) (mk : pmwitness list -> pmwitness) ws =
+    List.take j ws @ [mk (List.take n (List.drop j ws))] @ List.drop (j+n) ws in
+
+  let lift : 'a. int -> int -> _ -> (unit -> 'a) -> 'a = fun j n mk k ->
+    try  k ()
+    with PMNonExhaustive wss ->
+      raise (PMNonExhaustive (List.map (unsplice j n mk) wss)) in
+
+  (* Move the variables bound at the root of the patterns of a row to
+     the bindings of that row *)
+  let normalize (occs : tm pmocc list) (row : (tm, 'b) pmrow) =
+    let rec strip (occ : tm pmocc) binds (p : tpattern) =
+      let bind (x, ty) =
+        { pmb_id   = x         ; pmb_ty   = ty;
+          pmb_value = occ.oc_tm; pmb_root = occ.oc_root; } in
+      match p with
+      | TPVar (x, ty)     -> (bind (x, ty) :: binds, TPAny)
+      | TPAs  (p, x, ty)  -> strip occ (bind (x, ty) :: binds) p
+      | _ -> (binds, p) in
+
+    let binds, pats =
+      List.fold_left2 (fun (binds, pats) occ p ->
+        let binds, p = strip occ binds p in (binds, p :: pats))
+        (row.pmr_binds, []) occs row.pmr_pats in
+
+    { row with pmr_binds = binds; pmr_pats = List.rev pats; } in
+
+  (* Names for the variables that are introduced by the compilation:
+     they must not clash with the ones bound by the patterns *)
+  let fresh_name : unit -> symbol =
+    let avoid = ref bds and next = ref 0 in
+    let rec fresh () =
+      let x = if !next = 0 then "x" else Format.sprintf "x%d" (!next - 1) in
+      incr next;
+      if Ssym.mem x !avoid then fresh () else (avoid := Ssym.add x !avoid; x)
+    in fresh in
+
+  let rec compile (occs : tm pmocc list) (rows : (tm, 'b) pmrow list) =
+    let rows = List.map (normalize occs) rows in
+
+    let is_product = function TPTuple _ | TPRecord _ -> true | _ -> false in
+    let is_ctor    = function TPCtor _ -> true | _ -> false in
+
+    let product =
+      List.find_map_opt (fun row ->
+        List.Exceptionless.findi (fun _ p -> is_product p) row.pmr_pats
+      ) rows in
+
+    match product with
+    | Some (j, TPTuple ps) ->
+        (* Expand the j-th column: one column per component *)
+        let occ  = List.nth occs j in
+        let n    = List.length ps in
+        let subs =
+          List.mapi (fun i (_, ty) ->
+            { occ with oc_tm = ops.pmo_proj occ.oc_tm i ty; oc_ty = ty; })
+            ps in
+        let for_row row =
+          let subps =
+            match List.nth row.pmr_pats j with
+            | TPTuple ps -> List.fst ps
+            | TPAny      -> List.make n TPAny
+            | _          -> assert false in
+          { row with pmr_pats = splice j row.pmr_pats subps } in
+
+        lift j n PMWitness.tuple (fun () ->
+          compile (splice j occs subs) (List.map for_row rows))
+
+    | Some (j, TPRecord (rc, fields)) ->
+        (* Expand the j-th column: one column per field *)
+        let occ   = List.nth occs j in
+        let n     = List.length fields in
+        let names = List.map proj3_1 fields in
+        let recnm = oget (EcPath.prefix rc.tpr_path) in
+        let subs  =
+          List.map (fun (name, _, ty) ->
+            let proj = EcPath.pqname recnm name in
+            let tm   = ops.pmo_field occ.oc_tm proj rc.tpr_tvi rc.tpr_ty ty in
+            { occ with oc_tm = tm; oc_ty = ty; })
+            fields in
+        let for_row row =
+          let subps =
+            match List.nth row.pmr_pats j with
+            | TPRecord (_, fields) -> List.map proj3_2 fields
+            | TPAny                -> List.make n TPAny
+            | _                    -> assert false in
+          { row with pmr_pats = splice j row.pmr_pats subps } in
+
+        lift j n (PMWitness.record names) (fun () ->
+          compile (splice j occs subs) (List.map for_row rows))
+
+    | Some _ ->
+        assert false
+
+    | None ->
+
+    match rows with
+    | [] ->
+        raise (PMNonExhaustive [List.map (fun _ -> PMWitness.any) occs])
+
+    | row :: _ ->
+
+    match List.Exceptionless.findi (fun _ p -> is_ctor p) row.pmr_pats with
+    | None ->
+        (* All the patterns of the first row are irrefutable *)
+        used.(row.pmr_index) <- true;
+        PMLeaf (List.rev row.pmr_binds, row.pmr_body)
+
+    | Some (j, TPCtor (ctor, _)) ->
+        (* Switch on the j-th column *)
+        let occ   = List.nth occs j in
+        let indty = oget (EcEnv.Ty.by_path_opt ctor.tpc_ind env) in
+        let ctors = (oget (EcDecl.tydecl_as_datatype indty)).tydt_ctors in
+
+        let targs =
+          match (pattern_head_ty env ue ctor.tpc_ty).ty_node with
+          | Tconstr (p, targs) when EcPath.p_equal p ctor.tpc_ind -> targs
+          | _ -> assert false in
+        let tsubst = Tvar.init indty.tyd_params targs in
+
+        let for_ctor (k : int) ((cname, ctys) : symbol * ty list) =
+          let ctys = List.map (Tvar.subst tsubst) ctys in
+          let n    = List.length ctys in
+
+          (* The rows that are compatible with the k-th constructor *)
+          let subrows =
+            List.filter_map (fun row ->
+              match List.nth row.pmr_pats j with
+              | TPCtor (c, subps) when c.tpc_index = k ->
+                  Some (subps, { row with pmr_pats = splice j row.pmr_pats subps })
+              | TPCtor _ ->
+                  None
+              | TPAny ->
+                  Some ([], { row with pmr_pats = splice j row.pmr_pats (List.make n TPAny) })
+              | _ ->
+                  assert false) rows in
+
+          (* Name the arguments of the constructor after the patterns *)
+          let name (seen : Ssym.t) (i : int) =
+            let name_of = function
+              | TPVar (x, _) | TPAs (_, x, _) ->
+                  let x = EcIdent.name x in
+                  if Ssym.mem x seen then None else Some x
+              | _ -> None in
+            let is_any = function TPAny -> true | _ -> false in
+            let subps =
+              List.filter_map (fun (subps, _) -> List.nth_opt subps i) subrows in
+            match List.find_map_opt name_of subps with
+            | Some x -> x
+            | None ->
+                if   List.for_all is_any subps
+                then "_"
+                else fresh_name () in
+
+          let _, args =
+            List.fold_left_map (fun seen (i, ty) ->
+              let x = name seen i in
+              (Ssym.add x seen, (EcIdent.create x, ty)))
+              Ssym.empty (List.mapi (fun i ty -> (i, ty)) ctys) in
+
+          let subs =
+            List.map (fun (x, ty) ->
+              { oc_tm = ops.pmo_local x ty; oc_ty = ty; oc_root = false; })
+              args in
+
+          try
+            let tree =
+              lift j n (PMWitness.ctor cname) (fun () ->
+                compile (splice j occs subs) (List.snd subrows))
+            in `Ok (args, tree)
+          with PMNonExhaustive wss -> `Missing wss in
+
+        let branches = List.mapi for_ctor ctors in
+
+        let missing =
+          List.flatten
+            (List.filter_map (function `Missing wss -> Some wss | _ -> None) branches) in
+
+        if not (List.is_empty missing) then
+          raise (PMNonExhaustive missing);
+
+        PMSwitch
+          (occ.oc_tm,
+           List.filter_map (function `Ok b -> Some b | _ -> None) branches)
+
+    | Some _ ->
+        assert false
+
+  in compile occs rows
+
+(* -------------------------------------------------------------------- *)
+(* Type the patterns of a pattern matching and compile it to a decision
+   tree. Bodies of branches are left untouched: they have to be typed in
+   an environment where the bindings of the leaf are bound.
+
+   When [implicit_last] is set, the last branch is allowed to be
+   unreachable. *)
+let trans_match
+  (type tm)
+  ~(loc            : EcLocation.t)
+  ?(implicit_last  : bool = false)
+   (env            : EcEnv.env)
+   (ue             : EcUnify.unienv)
+   (ops            : tm pmops)
+   ((tm, ty)       : tm * ty)
+   (pbs            : (ppattern * 'b) list)
+: (tm, 'b) pmtree
+=
+  let bds = ref Ssym.empty in
+
+  let rows =
+    List.mapi (fun i (p, body) ->
+      let pbds = ref Ssym.empty in
+      let p = trans_pattern ~top:true env ue pbds p ty in
+      bds := Ssym.union !bds !pbds;
+      { pmr_pats = [p]; pmr_binds = []; pmr_body = body; pmr_index = i; })
+      pbs in
+
+  let used = Array.make (List.length pbs) false in
+
+  let tree =
+    try
+      pm_compile env ue ops used !bds
+        [{ oc_tm = tm; oc_ty = ty; oc_root = true; }] rows
+    with PMNonExhaustive wss ->
+      let missing = List.map (fun ws -> (List.hd ws).pmw_repr) wss in
+      tyerror loc env (InvalidMatch (FXE_MatchPartial missing)) in
+
+  let last = List.length pbs - 1 in
+
+  List.iteri (fun i (p, _) ->
+    if not used.(i) && not (implicit_last && i = last) then
+      tyerror p.pl_loc env (InvalidMatch FXE_MatchRedundant))
+    pbs;
+
+  tree
+
+(* -------------------------------------------------------------------- *)
+let pmops_form : form pmops = {
+  pmo_local = (fun x ty -> f_local x ty);
+  pmo_proj  = (fun f i ty -> f_proj_simpl f i ty);
+  pmo_field = (fun f proj tvi recty ty ->
+    f_app (f_op proj tvi (tfun recty ty)) [f] ty);
+}
+
+let pmops_expr : expr pmops = {
+  pmo_local = (fun x ty -> e_local x ty);
+  pmo_proj  = (fun e i ty -> e_proj_simpl e i ty);
+  pmo_field = (fun e proj tvi recty ty ->
+    e_app (e_op proj tvi (tfun recty ty)) [e] ty);
+}
 
 (* -------------------------------------------------------------------- *)
 let trans_branch_exn env ue ((pb, body) : ppattern * _) =
-  match pb with
+  match unloc pb with
   | PPAny -> (None, body)
+  | PPTuple _ | PPRecord _ | PPAs _ ->
+    tyerror pb.pl_loc env (InvalidMatch FXE_MatchNested)
   | PPApp ((cname, tvi), cargs) ->
+    let cargs = flat_pattern_args env cargs in
     let filter = fun _ op -> EcDecl.is_exception op in
     let tvi = tvi |> omap (transtvi env ue) in
     let cts = EcUnify.select_op ~filter tvi env (unloc cname) ue ([], None) in
@@ -2878,39 +3364,47 @@ and transinstr
 
   | PSmatch (pe, pbranches) -> begin
       let e, ety = transexp env `InProc ue pe in
-      let uidmap = EcUnify.UniEnv.assubst ue in
-      let ety = ty_subst (Tuni.subst uidmap) ety in
 
-      let inddecl =
-        match (EcEnv.ty_hnorm ety env).ty_node with
-        | Tconstr (indp, _) -> begin
-            match EcEnv.Ty.by_path indp env with
-            | { tyd_type = Datatype dt } ->
-                Some (indp, dt)
-            | _ -> None
-          end
-        | _ -> None in
-
-      let (_indp, inddecl) =
-        match inddecl with
-        | None   -> tyerror pe.pl_loc env NotAnInductive
-        | Some x -> x in
-
-      let branches =
+      let pbranches, implicit_last =
         match pbranches with
         | `Full pbranches ->
-            trans_match ~loc:i.pl_loc env ue (ety, inddecl) pbranches
-
+            (pbranches, false)
         | `If ((c, b1), b2) ->
-            trans_if_match ~loc:i.pl_loc env ue (ety, inddecl) (c, b1, odfl [] b2)
+            let dfl = mk_loc c.pl_loc PPAny in
+            ([(c, b1); (dfl, odfl [] b2)], Option.is_none b2) in
 
-      in
+      let tree =
+        trans_match
+          ~loc:i.pl_loc ~implicit_last env ue pmops_expr (e, ety) pbranches in
 
-      let branches = List.map (fun (lcs, s) ->
-        let env = EcEnv.Var.bind_locals lcs env in
-        (lcs, transstmt env ue s)) branches in
+      let rec build (tree : (expr, pstmt) pmtree) : stmt =
+        match tree with
+        | PMLeaf (bds, body) ->
+            (* The value of the matched expression may change during the
+               execution of the branch: only the variables that are bound
+               by a constructor can be used in the branch. *)
+            List.iter (fun bd ->
+              if bd.pmb_root then
+                tyerror i.pl_loc env
+                  (InvalidMatch (FXE_MatchRootBinder (EcIdent.name bd.pmb_id))))
+              bds;
 
-      [ i_match (e, branches) ]
+            let lcs  = List.map (fun bd -> (bd.pmb_id, bd.pmb_ty)) bds in
+            let body = transstmt (EcEnv.Var.bind_locals lcs env) ue body in
+
+            if List.is_empty bds then body else
+
+            let esloc =
+              List.fold_left
+                (fun esloc bd -> Mid.add bd.pmb_id bd.pmb_value esloc)
+                Mid.empty bds in
+
+            Fsubst.s_subst (Fsubst.f_subst_init ~esloc ()) body
+
+        | PMSwitch (e, branches) ->
+            stmt [i_match (e, List.map (snd_map build) branches)]
+
+      in (build tree).s_node
     end
 
   | PSraise (pex) ->
@@ -3490,37 +3984,35 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
           f_if f1 f2 f3
 
     | PFmatch (pcf, pb) ->
-       let cf = transf env pcf in
-       let ts = Tuni.subst (UE.assubst ue) in
-       let cfty = ty_subst ts cf.f_ty in
+        let cf   = transf env pcf in
+        let rty  = EcUnify.UniEnv.fresh ue in
+        let tree = trans_match ~loc:f.pl_loc env ue pmops_form (cf, cf.f_ty) pb in
 
-        let inddecl =
-          match (EcEnv.ty_hnorm cfty env).ty_node with
-          | Tconstr (indp, _) -> begin
-              match EcEnv.Ty.by_path indp env with
-              | { tyd_type = Datatype dt } ->
-                  Some (indp, dt)
-              | _ -> None
-            end
-          | _ -> None in
+        let rec build (tree : (form, pformula) pmtree) : form =
+          match tree with
+          | PMLeaf (bds, body) ->
+              let lcs = List.map (fun bd -> (bd.pmb_id, bd.pmb_ty)) bds in
+              let bdy = transf (EcEnv.Var.bind_locals lcs env) body in
 
-        let (_indp, inddecl) =
-          match inddecl with
-          | None   -> tyerror pcf.pl_loc env NotAnInductive
-          | Some x -> x in
+              unify_or_fail env ue body.pl_loc ~expct:rty bdy.f_ty;
 
-        let branches =
-          trans_match ~loc:f.pl_loc env ue (cf.f_ty, inddecl) pb in
+              if List.is_empty bds then bdy else
 
-        let branches, bty = List.split (List.map (fun (lcs, s) ->
-          let env  = EcEnv.Var.bind_locals lcs env in
-          let bdy  = transf env s in
-          f_lambda (List.map (snd_map gtty) lcs) bdy, (bdy.f_ty, s.pl_loc)) branches) in
+              let subst =
+                List.fold_left
+                  (fun subst bd -> Fsubst.f_bind_local subst bd.pmb_id bd.pmb_value)
+                  Fsubst.f_subst_id bds in
 
-        let rty = EcUnify.UniEnv.fresh ue in
+              Fsubst.f_subst subst bdy
 
-        List.iter (fun (ty, loc) -> unify_or_fail env ue loc ~expct:rty ty) bty;
-        f_match cf branches rty
+          | PMSwitch (cf, branches) ->
+              let branches =
+                List.map (fun (lcs, tree) ->
+                  f_lambda (List.map (snd_map gtty) lcs) (build tree))
+                  branches in
+              f_match cf branches rty
+
+        in build tree
 
     | PFlet (lp, (pf1, paty), f2) ->
         let (penv, p, pty) = transpattern env ue lp in

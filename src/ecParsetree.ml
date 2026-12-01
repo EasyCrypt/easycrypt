@@ -127,9 +127,19 @@ type plpattern_r =
 
 and plpattern = plpattern_r located
 
-type ppattern =
-| PPApp of (pqsymbol * ptyannot option) * osymbol list
+(* Patterns of [match] (formulas, expressions, statements).
+
+   A [PPApp] with no argument, no type annotation and an unqualified
+   name that occurs as a sub-pattern is either a nullary constructor or
+   a binder: this is resolved during typing, using the expected type. *)
+type ppattern_r =
+| PPApp    of (pqsymbol * ptyannot option) * ppattern list
+| PPTuple  of ppattern list
+| PPRecord of (pqsymbol * ppattern) list
+| PPAs     of ppattern * psymbol
 | PPAny
+
+and ppattern = ppattern_r located
 
 type ptybinding  = osymbol list * pty
 and  ptybindings = ptybinding list

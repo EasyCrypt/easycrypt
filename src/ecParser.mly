@@ -88,6 +88,12 @@
   let pflist loc ti (es : pformula    list) : pformula    =
     List.fold_right (fun e1 e2 -> pf_cons loc ti e1 e2) es (pf_nil loc ti)
 
+  let pplist loc tvi (ps : ppattern list) : ppattern =
+    let nil = PPApp ((pqsymb_of_symb loc EcCoreLib.s_nil, tvi), []) in
+    List.fold_right (fun p1 p2 ->
+      mk_loc loc (PPApp ((pqsymb_of_symb loc EcCoreLib.s_cons, tvi), [p1; p2])))
+      ps (mk_loc loc nil)
+
   let mk_axiom ~locality (x, ty, pv, vd, f) k =
     { pa_name     = x;
       pa_tyvars   = ty;
@@ -1843,32 +1849,59 @@ opbr:
 | p=mcptn(sbinop)
     { p }
 
-| p=paren(mcptn(binop))
+(* Simple (atomic) patterns: these are the patterns that can occur as
+   an argument of a constructor without being parenthesized. *)
+sptn_r:
+| UNDERSCORE
+    { PPAny }
+
+| c=qoident tvi=tvars_app?
+    { PPApp ((c, tvi), []) }
+
+| LBRACKET tvi=tvars_app? ps=plist0(mcptn(binop), SEMICOLON) RBRACKET {
+    let loc = EcLocation.make $startpos $endpos in
+    unloc (pplist loc tvi ps)
+  }
+
+| LPAREN p=mcptn(binop) RPAREN
+    { unloc p }
+
+| LPAREN p=mcptn(binop) AS x=ident RPAREN
+    { PPAs (p, x) }
+
+| LPAREN ps=plist2(mcptn(binop), COMMA) RPAREN
+    { PPTuple ps }
+
+| LPBRACE fs=rlist1(sptn_field, SEMICOLON) SEMICOLON? RPBRACE
+    { PPRecord fs }
+
+sptn_field:
+| f=qident EQ p=mcptn(binop) { (f, p) }
+
+%inline sptn:
+| p=loc(sptn_r) { p }
+
+mcptn_r(BOP):
+| p=sptn_r
     { p }
 
-mcptn(BOP):
-| c=qoident tvi=tvars_app? ps=bdident*
+| c=qoident tvi=tvars_app? ps=sptn+
     { PPApp ((c, tvi), ps) }
-
-| LBRACKET tvi=tvars_app? RBRACKET {
-    let loc = EcLocation.make $startpos $endpos in
-    PPApp ((pqsymb_of_symb loc EcCoreLib.s_nil, tvi), [])
-  }
 
 | op=loc(uniop) tvi=tvars_app?
     { PPApp ((pqsymb_of_symb op.pl_loc op.pl_desc, tvi), []) }
 
-| op=loc(uniop) tvi=tvars_app? x=bdident
+| op=loc(uniop) tvi=tvars_app? x=sptn
     { PPApp ((pqsymb_of_symb op.pl_loc op.pl_desc, tvi), [x]) }
 
-| x1=bdident op=loc(BOP) tvi=tvars_app? x2=bdident
+| x1=mcptn(BOP) op=loc(BOP) tvi=tvars_app? x2=mcptn(BOP)
     { PPApp ((pqsymb_of_symb op.pl_loc op.pl_desc, tvi), [x1; x2]) }
 
-| x1=bdident op=loc(ordering_op) tvi=tvars_app? x2=bdident
+| x1=sptn op=loc(ordering_op) tvi=tvars_app? x2=sptn
     { PPApp ((pqsymb_of_symb op.pl_loc op.pl_desc, tvi), [x1; x2]) }
 
-| UNDERSCORE
-    { PPAny }
+mcptn(BOP):
+| p=loc(mcptn_r(BOP)) { p }
 
 (* -------------------------------------------------------------------- *)
 (* Proc operators                                                       *)
