@@ -108,6 +108,10 @@ type fxerror =
 | FXE_MatchParamsUnk
 | FXE_MatchNonLinear
 | FXE_MatchDupBranches
+| FXE_MatchRedundant
+| FXE_MatchNested
+| FXE_MatchBoolean
+| FXE_MatchRootBinder of symbol
 | FXE_MatchPartial of string list
 | FXE_FixPartial of EcPath.path list list
 | FXE_FixRedundant of fix_match
@@ -221,6 +225,10 @@ val transtys :
     typolicy -> env -> EcUnify.unienv -> pty list -> ty list
 
 val transtvi : env -> EcUnify.unienv -> ptyannot -> EcUnify.tvar_inst
+
+(* Flatten the arguments of a constructor pattern. Fails when one of
+   them is not a binder or a wildcard. *)
+val flat_pattern_args : env -> ppattern list -> osymbol list
 
 (* -------------------------------------------------------------------- *)
 val trans_binding : env -> EcUnify.unienv -> ptybindings ->

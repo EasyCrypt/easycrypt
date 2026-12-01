@@ -330,8 +330,10 @@ let trans_matchfix
       | [] -> raise Not_found
       | (_, pbmap) :: pbsmap ->
         let pb = Msym.find x pbmap in
-        match pb.pop_pattern with
+        match unloc pb.pop_pattern with
         | PPAny -> add pbsmap
+        | PPTuple _ | PPRecord _ | PPAs _ ->
+            fxerror pb.pop_pattern.pl_loc env TT.FXE_MatchNested
         | PPApp ((cname, tvi), _cargs) ->
             let tvi = tvi |> omap (TT.transtvi env ue) in
             let filter = fun _ op -> EcDecl.is_ctor op in
@@ -365,7 +367,9 @@ let trans_matchfix
       let trans1 ((_xpos, x0, xty) : _ * EcIdent.t * ty) =
         let x = EcIdent.name x0 in
         let pb = Msym.find x pbmap in
-        match pb.pop_pattern with
+        match unloc pb.pop_pattern with
+        | PPTuple _ | PPRecord _ | PPAs _ ->
+          fxerror pb.pop_pattern.pl_loc env TT.FXE_MatchNested
         | PPAny ->
           let indp, _ = Msym.find x indtbl in
           let indty = oget (EcEnv.Ty.by_path_opt indp env) in
@@ -380,6 +384,7 @@ let trans_matchfix
           let args = List.map doargs tys in
           (x0, CaseMap.Any (Array.of_list args))
         | PPApp ((cname, tvi), cargs) ->
+          let cargs = TT.flat_pattern_args env cargs in
           let filter = fun _ op -> EcDecl.is_ctor op in
           let tvi = tvi |> omap (TT.transtvi env ue) in
           let cts = EcUnify.select_op ~filter tvi env (unloc cname) ue ([], None) in
