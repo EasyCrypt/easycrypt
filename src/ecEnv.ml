@@ -390,8 +390,20 @@ let empty gstate =
     env_thenvs   = Mp.empty; }
 
 (* -------------------------------------------------------------------- *)
+(* The normalisation cache is a [ref] in a persistent [env]. Its
+   entries are about module and procedure paths, and are only valid
+   for the bindings of the environment that computed them. Every
+   operation that binds a component (a theory or a module, which may
+   bring new such paths) or enters a new scope gives the new
+   environment its own copy of the cache: what is cached there must
+   not reach the environment it was derived from, which may be used
+   again (failed command, undo, reset, end of section). *)
+let fork_norm (env : env) =
+  { env with env_norm = ref !(env.env_norm) }
+
+(* -------------------------------------------------------------------- *)
 let copy (env : env) =
-  { env with env_gstate = EcGState.copy env.env_gstate }
+  { (fork_norm env) with env_gstate = EcGState.copy env.env_gstate }
 
 (* -------------------------------------------------------------------- *)
 type lookup_error = [
@@ -1283,7 +1295,7 @@ module MC = struct
       raise (DuplicatedBinding (EcPath.basename path));
 
     bind_submcs
-      { env with env_comps = Mip.add (IPPath path) mc env.env_comps }
+      { (fork_norm env) with env_comps = Mip.add (IPPath path) mc env.env_comps }
       path submcs
 
   and bind_submcs env path submcs =
@@ -1292,7 +1304,7 @@ module MC = struct
   and bind_mc x mc env =
     let path = EcPath.pqname (root env) x in
 
-    { env with
+    { (fork_norm env) with
         env_current = _up_mc true env.env_current (IPPath path);
         env_comps =
           Mip.change
@@ -1352,6 +1364,11 @@ let enter mode (name : symbol) (env : env) =
 
   if Mip.find_opt (IPPath path) env.env_comps <> None then
     raise (DuplicatedBinding name);
+
+  (* The new scope gets its own normalisation cache: what is cached in
+     it, e.g. while typing the body of a module, may be about paths
+     that are not bound in [env], and must not reach [env]. *)
+  let env = fork_norm env in
 
   match mode, env.env_scope.ec_scope with
   | `Theory, `Theory ->
@@ -3663,7 +3680,7 @@ module Theory = struct
         let merged =
           List.fold_left mc_merge (empty_mc None) (List.map mc_of paths) in
         let apath = IPPath (EcPath.pqname (root env) name) in
-        { env with
+        { (fork_norm env) with
             env_current = MC._up_mc true env.env_current apath;
             env_comps =
               Mip.change
@@ -3797,6 +3814,7 @@ module Theory = struct
      (env : env)
   =
     let { cth_items = items; cth_mode = mode; } = cth.ctheory in
+    let env = fork_norm env in
     let env = MC.bind_theory cth.name cth.ctheory env in
     let env = {
       env with
@@ -4022,7 +4040,7 @@ module Theory = struct
     let comps = env.env_comps in
     let comps = Mip.add (IPPath rootnm) topmc comps in
 
-    let env = { env with env_current = current; env_comps = comps; } in
+    let env = { (fork_norm env) with env_current = current; env_comps = comps; } in
 
     match cth.cth_mode with
     | `Abstract ->
