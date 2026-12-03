@@ -13,6 +13,7 @@ val parse    : ecreader -> EcParsetree.prog
 val parseall : ecreader -> EcParsetree.global list
 val drain    : ecreader -> unit
 val lexbuf   : ecreader -> Lexing.lexbuf
+val flush_expand_on_quotation_processing_error : ecreader -> unit
 
 (* -------------------------------------------------------------------- *)
 val lex_single_token : string -> EcParser.token option

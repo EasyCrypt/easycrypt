@@ -476,7 +476,7 @@ let main () =
       let push_message (trace : trace1 list) msg =
         match trace with
         | [] ->
-          [push1_message trace0 msg] 
+          [push1_message trace0 msg]
         | trace1 :: trace ->
           push1_message trace1 msg :: trace
     end
@@ -692,7 +692,7 @@ let main () =
                     msg in
                 String.concat "\n" (List.rev_map for1 trace1.messages) in
               (trace1.position, EcEco.{ goals; messages; })
-            in List.rev_map mktrace1 trace in 
+            in List.rev_map mktrace1 trace in
 
           EcEco.{
             eco_root    = EcEco.{

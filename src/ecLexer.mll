@@ -347,6 +347,17 @@
   let lex_tick_operator (op : string) =
     let name = Printf.sprintf "`%s`" op in
     lex_std_op ~name op
+
+  (* ------------------------------------------------------------------ *)
+  (* ensure a sentence termination will be re-read, when lexing is
+     resumed after the exception is caught; otherwise Proof General
+     will be stuck *)
+  let restore_sentence_termination (lexbuf : Lexing.lexbuf) =
+    let end_pos = lexbuf.lex_curr_p in
+    let lookahead_len = 2 in  (* '.' followed by whitespace *)
+    lexbuf.lex_curr_pos <- lexbuf.lex_curr_pos - lookahead_len;
+    lexbuf.lex_curr_p <-
+      { end_pos with pos_cnum = end_pos.pos_cnum - lookahead_len }
 }
 
 let empty   = ""
@@ -423,24 +434,22 @@ rule main = parse
          newline that follow it on this rule's match) *)
       let bpos = Lexing.lexeme_end_p lexbuf in
       let buf  = Buffer.create 256 in
-      let epos = quotation buf 0 frag lexbuf in
+      let epos = quotation buf frag lexbuf in
+      (if not frag
+       then [PRAGMA; LIDENT "startquotation";
+             FINAL Lexing.dummy_pos]
+       else []) @
       [QUOTATION EcQuotation.{
          q_name  = name;
          q_body  = Buffer.contents buf;
          q_debug = debug;
          q_frag  = frag;
          q_bpos  = bpos;
-         q_epos  = epos; }]
-    }
-
-  (* after a whole black-box quotation is processed, issue a `noop`
-     pragma to get Proof General to display the current goal *)
-  | "!%}" blank* '.' (eof | blank | newline as r) {
-      if r = "\n" then
-        Lexing.new_line lexbuf;
-      let lc = Lexing.lexeme_start_p lexbuf in
-      let lc = { lc with pos_cnum = lc.pos_cnum + 1; } in
-      [PRAGMA; LIDENT "noop"; FINAL lc]
+         q_epos  = epos; }] @
+      (if not frag
+       then [PRAGMA; LIDENT "endquotation";
+             FINAL Lexing.dummy_pos]
+       else [])
     }
 
   (* string symbols *)
@@ -531,55 +540,48 @@ and doccomment kind buf = parse
       doccomment kind buf lexbuf
   }
 
-and quotation buf depth frag = parse
-  | "%}" {
-      if depth = 0 then
-        if not frag then
-          lex_error lexbuf "must end whole quotation with '.'"
-        else
-          Lexing.lexeme_end_p lexbuf
-      else begin
-        Buffer.add_string buf "%}";
-        quotation buf (depth - 1) frag lexbuf
-      end
+(* because we don't support quotations that generate quotations, and
+   because the handler could do anything with open and close quotation
+   marks, we don't insist that openings and closings are balanced *)
+
+and quotation buf frag = parse
+  | "!%}" blank* '.' (eof | blank | newline as r) {
+      if frag then begin
+        restore_sentence_termination lexbuf;
+        lex_error lexbuf "illegal quotation fragment termination"
+      end;
+      if r = "\n" then
+        Lexing.new_line lexbuf;
+      Lexing.lexeme_end_p lexbuf
     }
-  | "{%" {
-      Buffer.add_string buf "{%";
-      quotation buf (depth + 1) frag lexbuf
+  | "!%}" {
+      restore_sentence_termination lexbuf;
+      if frag then
+        lex_error lexbuf "illegal termination of quotation fragment"
+      else
+        lex_error lexbuf "illegal termination of whole quotation"
+    }
+  | "%}" {
+      if not frag then begin
+        restore_sentence_termination lexbuf;
+        lex_error lexbuf "illegal termination of whole quotation"
+      end
+      else
+        Lexing.lexeme_end_p lexbuf
     }
   | newline {
       Lexing.new_line lexbuf;
       Buffer.add_char buf '\n';
-      quotation buf depth frag lexbuf
+      quotation buf frag lexbuf
     }
-  | '.' ((eof | blank | newline) as t) {
-      let restore () =
-        (* ensure the sentence termination will be re-read, when
-           lexing is resumed after the exception is caught;
-           otherwise Proof General will be stuck *)
-        let end_pos = lexbuf.lex_curr_p in
-        let lookahead_len = 2 in
-        lexbuf.lex_curr_pos <- lexbuf.lex_curr_pos - lookahead_len;
-        lexbuf.lex_curr_p <-
-          { end_pos with pos_cnum = end_pos.pos_cnum - lookahead_len } in
-      if depth = 0 then
-        if frag then begin
-          restore ();
-          lex_error lexbuf "quotation fragment cannot be terminated with '.'"
-        end
-        else begin
-          if t = "\n" then Lexing.new_line lexbuf;
-          Lexing.lexeme_end_p lexbuf
-        end
-      else begin
-        restore ();
-        lex_error lexbuf "cannot terminate with '.' inside nested quotation"
-      end
+  | '.' (eof | blank | newline) {
+     restore_sentence_termination lexbuf;
+     lex_error lexbuf "illegal quotation termination"     
     }
   | eof { lex_error lexbuf "unterminated quotation" }
   | _ as c {
       Buffer.add_char buf c;
-      quotation buf depth frag lexbuf
+      quotation buf frag lexbuf
     }
 
 and string buf = parse

@@ -112,16 +112,19 @@ let remap_offset (sm : segmap) ~(q0 : int) (o : int) : int =
   if n = 0 then q0 else
   let idx = find 0 (n - 1) 0 in
   let s = sm.sm_segments.(idx) in
-  let (ob, oe) = s.s_out and (ib, ie) = s.s_in in
+  let (ob, oe) = s.s_out and (ib, (* TODO ie*) _) = s.s_in in
   let in_off =
     if s.s_verbatim && o >= ob && o < oe then
       ib + (o - ob)
     else
       (* synthesized / out-of-range: collapse to the originating in-span,
          biased to the start so error markers land at the responsible region *)
+      ib
+(* TODO - this was the original:
       if o <= ob then ib
       else if o >= oe then ie
       else ib
+*)
   in
   q0 + (max 0 (min sm.sm_body_len in_off))
 

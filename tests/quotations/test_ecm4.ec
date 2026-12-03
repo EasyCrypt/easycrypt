@@ -6,19 +6,14 @@
    EasyCrypt tactics, which, after processing, leave two sub-goals,
    which are later solved by trivial.
 
-   Replace "{%!" with "{%!*" to debug the macro call.
-
-   Note that the "{%!" is terminated by the next ".". The function of
-   the "!%}." is to force Proof General to display the next open
-   goal, after the expansion of the macro call is processed by
-   EasyCrypt. *)
+   Replace "{%!" with "{%!*" to debug the macro call. *)
 
 require import AllCore.
 
 lemma foo : ((false \/ true) \/ false) /\ (false \/ true).
 proof.
 {%! ecm4 ecm4.m4
-Test(split; last right, left, right).
+Test(split; last right, left, right)
 !%}.
 trivial.
 trivial.
@@ -27,7 +22,7 @@ qed.
 lemma foo_debug : ((false \/ true) \/ false) /\ (false \/ true).
 proof.
 {%!* ecm4 ecm4.m4
-Test(split; last right, left, right).
+Test(split; last right, left, right)
 !%}.
 trivial.
 trivial.

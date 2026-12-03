@@ -69,6 +69,8 @@ val pp_all_goals : unit -> string list
 val pragma_verbose : bool -> unit
 val pragma_g_prall : bool -> unit
 val pragma_check   : EcScope.Ax.proofmode -> unit
+val pragma_processing_quotation : bool -> unit
+val processing_quotation : unit -> bool
 
 exception InvalidPragma of string
 

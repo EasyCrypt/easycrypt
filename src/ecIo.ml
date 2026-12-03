@@ -151,6 +151,10 @@ let expand_quotation (q : EcQuotation.quotation) (top_lexbuf : L.lexbuf)
     | _                         -> collect acc
   in
   let triples = collect [] in
+  let isquotation = function EcParser.QUOTATION _ -> true | _ -> false in
+  if List.exists (fun (t, _, _) -> isquotation t) triples then
+    EcQuotation.error q
+    "expansion of quotation fragment may not include quotations";
   let isfinal = function EcParser.FINAL _ -> true | _ -> false in
   (* fragmented quotations' expansions may not end sentences *)
   if q.q_frag then begin
@@ -244,6 +248,11 @@ let rec lexer ?(checkpoint : _ I.checkpoint option) (ecreader : ecreader_r) =
     );
 
   (token, Lexing.lexeme_start_p lexbuf, Lexing.lexeme_end_p lexbuf)
+
+(* -------------------------------------------------------------------- *)
+let flush_expand_on_quotation_processing_error (ecreader : ecreader) =
+  let ecreader = Disposable.get ecreader in
+  ecreader.ecr_expand <- []
 
 (* -------------------------------------------------------------------- *)
 let drain (ecreader : ecreader) =

@@ -69,7 +69,8 @@ object(self)
         startpos <- lexbuf.L.lex_curr_p.L.pos_cnum
     end;
 
-    Format.printf "[%d|%s]>\n%!" (EcCommands.uuid ()) (EcCommands.mode ());
+    if not (EcCommands.processing_quotation ()) then
+      Format.printf "[%d|%s]>\n%!" (EcCommands.uuid ()) (EcCommands.mode ());
     EcIo.xparse iparser
 
   method notice ~(immediate:bool) (lvl : loglevel) (msg : string) =
@@ -90,6 +91,10 @@ object(self)
           | EcScope.TopError (loc, e) -> (loc, e)
           | _ -> (LC._dummy, e)
         in
+          if EcCommands.processing_quotation () then begin
+            EcIo.flush_expand_on_quotation_processing_error iparser;
+            EcCommands.undo (EcCommands.uuid () - 1);
+          end;
           Format.fprintf Format.err_formatter
             "[error-%d-%d]%s\n%!"
             (max 0 (loc.LC.loc_bchar - startpos))

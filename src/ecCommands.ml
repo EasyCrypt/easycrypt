@@ -16,6 +16,7 @@ type pragma = {
   pm_g_prpo  : EcPrinting.prpo_display;
   pm_check   : [`Check | `WeakCheck | `Report];
   pm_strict_bullets : bool; (* true => bullets focus subgoals *)
+  pm_processing_quotation : bool; (* true => processing whole block quotation *)
 }
 
 let dpragma = {
@@ -24,6 +25,7 @@ let dpragma = {
   pm_g_prpo  = EcPrinting.{ prpo_pr = false; prpo_po = false; };
   pm_check   = `Check;
   pm_strict_bullets = false;
+  pm_processing_quotation = false;
 }
 
 module Pragma : sig
@@ -66,9 +68,18 @@ let pragma_check mode =
 let pragma_strict_bullets (b : bool) =
   Pragma.upd (fun pragma -> { pragma with pm_strict_bullets = b; })
 
+let pragma_processing_quotation (b : bool) =
+  Pragma.upd (fun pragma -> { pragma with pm_processing_quotation = b; })
+
+let processing_quotation () =
+  (Pragma.get ()).pm_processing_quotation
+
 module Pragmas = struct
   let silent     = "silent"
   let verbose    = "verbose"
+
+  let start_quotation = "startquotation"
+  let end_quotation   = "endquotation"
 
   let strict_bullets = "strict_bullets"
 
@@ -108,6 +119,9 @@ exception InvalidPragma of string
 let apply_pragma (x : string) =
   match x with
   | x when x = Pragmas.silent           -> pragma_verbose false
+  | x when x = Pragmas.verbose          -> pragma_verbose true
+  | x when x = Pragmas.start_quotation  -> pragma_processing_quotation true
+  | x when x = Pragmas.end_quotation    -> pragma_processing_quotation false
   | x when x = Pragmas.verbose          -> pragma_verbose true
   | x when x = Pragmas.Proofs.check     -> pragma_check   `Check
   | x when x = Pragmas.Proofs.weak      -> pragma_check   `WeakCheck
@@ -633,8 +647,8 @@ and process_th_require1 ld scope (nm, (sysname, thname), io) =
         (fun () -> Pragma.set i_pragma)
       in
 
-      let kind = match kind with 
-      | `Ec -> `Concrete | `EcA -> `Abstract 
+      let kind = match kind with
+      | `Ec -> `Concrete | `EcA -> `Abstract
       in
 
       let scope = EcScope.Theory.require scope (name, kind) loader in
@@ -1000,6 +1014,13 @@ let push_context scope context =
       |> omap (fun st -> context.ct_current :: st); }
 
 (* -------------------------------------------------------------------- *)
+let replace_context scope context =
+  { ct_level   = context.ct_level;
+    ct_root    = context.ct_root;
+    ct_current = scope;
+    ct_stack   = context.ct_stack; }
+
+(* -------------------------------------------------------------------- *)
 let initialize ~restart ~undo ~boot ~checkmode ~checkproof =
   assert (restart || EcUtils.is_none !context);
   if restart then Pragma.set dpragma;
@@ -1078,8 +1099,18 @@ let process
   let scope   = current.ct_current in
 
   try
+    let oldpq = (Pragma.get ()).pm_processing_quotation in
     let (tdelta, oscope) = EcUtils.timed (process ?src loader scope) g in
-    oscope |> oiter (fun scope -> context := Some (push_context scope current));
+    let newpq = (Pragma.get ()).pm_processing_quotation in
+    begin match oscope with
+    | None          ->
+        if not oldpq && newpq
+        then context := Some (push_context scope current)
+    | Some newscope ->
+        if (Pragma.get ()).pm_processing_quotation
+        then context := Some (replace_context newscope current)
+        else context := Some (push_context newscope current)
+    end;
     if timed then
       EcScope.notify scope `Info "time: %f" tdelta;
     Some tdelta
@@ -1147,7 +1178,8 @@ let pp_current_goal_or_noproof ?(all = false) stream =
 
 (* -------------------------------------------------------------------- *)
 let pp_maybe_current_goal stream =
-  match (Pragma.get ()).pm_verbose with
+  match (Pragma.get ()).pm_verbose &&
+        not (Pragma.get ()).pm_processing_quotation with
   | true  -> pp_current_goal ~all:(Pragma.get ()).pm_g_prall stream
   | false -> ()
 
