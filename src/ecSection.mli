@@ -38,3 +38,4 @@ val add_th  : import:bool -> EcEnv.Theory.compiled_theory -> scenv -> scenv
 val require : EcEnv.Theory.compiled_theory -> scenv -> scenv
 
 val astop : scenv -> scenv
+val reroot : EcPath.path -> scenv -> scenv

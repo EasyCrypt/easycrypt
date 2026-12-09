@@ -21,9 +21,9 @@ end = struct
   open EcCoreLib
 
   let i_Fel  = "FelTactic"
-  let p_Fel  = EcPath.pqname EcCoreLib.p_top i_Fel
-  let p_List = [i_top; "List"]
-  let p_BRA  = [i_top; "StdBigop"; "Bigreal"; "BRA"]
+  let p_Fel  = EcPath.pqname EcCoreLib.p_sys i_Fel
+  let p_List = [i_sys; "List"]
+  let p_BRA  = [i_sys; "StdBigop"; "Bigreal"; "BRA"]
 
   let tlist =
     let tlist = EcPath.fromqsymbol (p_List, "list") in
@@ -38,7 +38,7 @@ end = struct
     let bgty = [tpred tint; tfun tint treal; tlist tint] in
     let bg   = EcPath.fromqsymbol (p_BRA, "big") in
     let bg   = f_op bg [tint] (toarrow bgty treal) in
-    let prT  = EcPath.fromqsymbol ([i_top; "Logic"], "predT") in
+    let prT  = EcPath.fromqsymbol ([i_sys; "Logic"], "predT") in
     let prT  = f_op prT [tint] (tpred tint) in
     fun f (m, n) -> f_app bg [prT; f; range m n] treal
 

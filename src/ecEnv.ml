@@ -294,6 +294,16 @@ let astop (env : env) =
   { env with env_top = Some (root env); }
 
 (* -------------------------------------------------------------------- *)
+(* [reroot root env]: the theories entered in the top-level [env] are
+   bound under [root]. *)
+let reroot (root : EcPath.path) (env : env) =
+  assert (env.env_scope.ec_scope = `Theory);
+  assert (is_none (EcPath.prefix env.env_scope.ec_path));
+  assert (is_none (EcPath.prefix root));
+  assert (Mip.mem (IPPath root) env.env_comps);
+  { env with env_scope = { ec_path = root; ec_scope = `Theory; } }
+
+(* -------------------------------------------------------------------- *)
 let gstate (env : env) =
   env.env_gstate
 
@@ -356,6 +366,8 @@ let empty gstate =
 
   let env_current =
     let icomps = MMsym.add name (IPPath path) MMsym.empty in
+    let icomps =
+      MMsym.add EcCoreLib.i_sys (IPPath EcCoreLib.p_sys) icomps in
     { (empty_mc None) with mc_components = icomps } in
 
   let empty_crbindings : crbindings =
@@ -370,7 +382,11 @@ let empty gstate =
     env_gstate   = gstate;
     env_scope    = { ec_path = path; ec_scope = `Theory; };
     env_current  = env_current;
-    env_comps    = Mip.singleton (IPPath path) (empty_mc None);
+    env_comps    =
+      Mip.of_list [
+        (IPPath path           , empty_mc None);
+        (IPPath EcCoreLib.p_sys, empty_mc None);
+      ];
     env_locals   = MMsym.empty;
     env_memories = Mmem.empty;
     env_actmem   = None;
@@ -444,10 +460,15 @@ exception NotReducible
 (* -------------------------------------------------------------------- *)
 exception DuplicatedBinding of symbol
 
+(* [System.X] must always name the system theory [X]. *)
+exception ReservedBinding of symbol
+
 let _ = EcPException.register (fun fmt exn ->
   match exn with
   | DuplicatedBinding s ->
     Format.fprintf fmt "the symbol %s already exists" s
+  | ReservedBinding s ->
+    Format.fprintf fmt "the name %s is reserved" s
   | _ -> raise exn)
 
 (* -------------------------------------------------------------------- *)
@@ -1112,8 +1133,15 @@ module MC = struct
     import ?name (_up_theory true) (IPPath p) th env
 
   (* -------------------------------------------------------------------- *)
-  let _up_mc ?name candup mc p =
+  (* [_up_mc] rejects a component named [System] (see [ReservedBinding]).
+     [~check:false] skips this test. It is used for the temporary scope
+     opened to type a module or a module type:
+     - a module is checked later, when it is bound;
+     - a module type is never bound as a component. *)
+  let _up_mc ?name ?(check = true) candup mc p =
     let name = odfl (ibasename p) name in
+    if check && name = EcCoreLib.i_sys then
+      raise (ReservedBinding name);
     if not candup && MMsym.last name mc.mc_components <> None then
       raise (DuplicatedBinding name);
     { mc with mc_components =
@@ -1301,14 +1329,14 @@ module MC = struct
   and bind_submcs env path submcs =
     List.fold_left (bind_submc^~ path) env submcs
 
-  and bind_mc x mc env =
+  and bind_mc ?check x mc env =
     let path = EcPath.pqname (root env) x in
 
     { (fork_norm env) with
-        env_current = _up_mc true env.env_current (IPPath path);
+        env_current = _up_mc ?check true env.env_current (IPPath path);
         env_comps =
           Mip.change
-            (fun mc -> Some (_up_mc false (oget mc) (IPPath path)))
+            (fun mc -> Some (_up_mc ?check false (oget mc) (IPPath path)))
             (IPPath (root env))
             (Mip.add (IPPath path) mc env.env_comps); }
 
@@ -1379,7 +1407,7 @@ let enter mode (name : symbol) (env : env) =
 
   | `Module [], `Module mpath ->
       let mpath = EcPath.mqname mpath name in
-      let env   = MC.bind_mc name (empty_mc None) env in
+      let env   = MC.bind_mc ~check:false name (empty_mc None) env in
         { env with
             env_scope = { ec_path = path; ec_scope = `Module mpath; };
             env_item  = []; }
@@ -1387,14 +1415,14 @@ let enter mode (name : symbol) (env : env) =
   | `Module params, `Theory ->
       let idents = List.map (fun (x, _) -> EcPath.mident x) params in
       let mpath  = EcPath.mpath_crt path idents None in
-      let env    = MC.bind_mc name (empty_mc (Some params)) env in
+      let env    = MC.bind_mc ~check:false name (empty_mc (Some params)) env in
         { env with
             env_scope = { ec_path = path; ec_scope = `Module mpath; };
             env_item  = []; }
 
   | `Fun, `Module mpath ->
       let xpath = EcPath.xpath mpath name in
-      let env   = MC.bind_mc name (empty_mc None) env in (* FIXME: remove *)
+      let env   = MC.bind_mc ~check:false name (empty_mc None) env in (* FIXME: remove *)
         { env with
             env_scope = { ec_path = path; ec_scope = `Fun xpath; };
             env_item  = []; }
@@ -3611,6 +3639,7 @@ module Theory = struct
   type compiled = env Mp.t
 
   type compiled_theory = {
+    root     : path;
     name     : symbol;
     ctheory  : t;
     compiled : compiled;
@@ -4001,22 +4030,23 @@ module Theory = struct
         ; cth_mode   = mode
         } in
 
-      let root = env.env_scope.ec_path in
-      let name = EcPath.basename root in
+      let path = env.env_scope.ec_path in
+      let name = EcPath.basename path in
+      let root = oget (EcPath.prefix path) in
 
       let compiled =
         Mp.filter
-          (fun path _ -> EcPath.isprefix ~prefix:root ~path)
+          (fun p _ -> EcPath.isprefix ~prefix:path ~path:p)
           env.env_thenvs in
       let compiled = Mp.add env.env_scope.ec_path env compiled in
 
-      { name; ctheory; compiled; }
+      { root; name; ctheory; compiled; }
     )
 
   (* ------------------------------------------------------------------ *)
   let require (compiled : compiled_theory) (env : env) =
     let cth    = compiled.ctheory in
-    let rootnm = EcCoreLib.p_top in
+    let rootnm = compiled.root in
     let thpath = EcPath.pqname rootnm compiled.name in
 
     let env =
@@ -4039,6 +4069,15 @@ module Theory = struct
 
     let comps = env.env_comps in
     let comps = Mip.add (IPPath rootnm) topmc comps in
+
+    (* So that [Top.X] also names a system theory [X]. *)
+    let comps =
+      if EcPath.p_equal rootnm EcCoreLib.p_top then comps else
+        Mip.change (fun mc ->
+            let mc = oget mc in
+            let mc = MC._up_theory false mc compiled.name (IPPath thpath, cth) in
+            Some (MC._up_mc false mc (IPPath thpath)))
+          (IPPath EcCoreLib.p_top) comps in
 
     let env = { (fork_norm env) with env_current = current; env_comps = comps; } in
 

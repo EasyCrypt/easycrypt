@@ -11,8 +11,14 @@ let i_self = "Self"
 let p_top  = EcPath.psymbol i_top
 
 (* -------------------------------------------------------------------- *)
+(* Root of the system library. No user theory can be bound under it,
+   so the paths below can only refer to the system library. *)
+let i_sys  = "System"
+let p_sys  = EcPath.psymbol i_sys
+
+(* -------------------------------------------------------------------- *)
 let i_Pervasive = "Pervasive"
-let p_Pervasive = EcPath.pqname p_top i_Pervasive
+let p_Pervasive = EcPath.pqname p_sys i_Pervasive
 let _Pervasive  = fun x -> EcPath.pqname p_Pervasive x
 
 (* -------------------------------------------------------------------- *)
@@ -36,7 +42,7 @@ end
 (*-------------------------------------------------------------------- *)
 module CI_Bool = struct
   let i_Bool = "Bool"
-  let p_Bool = EcPath.pqname p_top i_Bool
+  let p_Bool = EcPath.pqname p_sys i_Bool
   let p_bool = _Pervasive "bool"
 
   let p_true  = _Pervasive "true"
@@ -55,7 +61,7 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_List = struct
   let i_List = "List"
-  let p_List = EcPath.pqname p_top i_List
+  let p_List = EcPath.pqname p_sys i_List
   let _List  = fun x -> EcPath.pqname p_List x
   let p_list = _List "list"
 
@@ -68,19 +74,19 @@ module CI_List = struct
   let p_flatten = EcPath.pqname p_List "flatten"
   let p_map = _List "map"
   let p_mapi = _List "mapi"
-  let p_chunk = EcPath.pqname (EcPath.pqname (EcPath.pqname p_top "BitEncoding") "BitChunking") "chunk"
+  let p_chunk = EcPath.pqname (EcPath.pqname (EcPath.pqname p_sys "BitEncoding") "BitChunking") "chunk"
   let p_all = _List "all"
   let p_nth = _List "nth"
   let p_size = _List "size"
   let p_mkseq = _List "mkseq"
   let p_mem = _List "mem"
-  let p_iota = EcPath.extend p_top ["List"; "Iota"; "iota_"]
+  let p_iota = EcPath.extend p_sys ["List"; "Iota"; "iota_"]
 end
   
 (* -------------------------------------------------------------------- *)
 module CI_Option = struct
   let i_Option  = "Logic"
-  let p_Option  = EcPath.pqname p_top i_Option
+  let p_Option  = EcPath.pqname p_sys i_Option
 
   let _Option x = EcPath.pqname p_Option x
 
@@ -93,11 +99,11 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Int = struct
   let i_Int = "CoreInt"
-  let p_Int = EcPath.pqname p_top i_Int
+  let p_Int = EcPath.pqname p_sys i_Int
   let p_int = _Pervasive "int"
 
   let i_IntDiv = "IntDiv"
-  let p_IntDiv = EcPath.pqname p_top i_IntDiv
+  let p_IntDiv = EcPath.pqname p_sys i_IntDiv
 
   let _Int    = fun x -> EcPath.pqname p_Int x
   let _IntDiv = fun x -> EcPath.pqname p_IntDiv x
@@ -106,20 +112,20 @@ module CI_Int = struct
   let p_int_opp   = _Int "opp"
   let p_int_add   = _Int "add"
   let p_int_mul   = _Int "mul"
-  let p_int_pow   = EcPath.extend p_top ["Ring"; "IntID"; "exp"]
+  let p_int_pow   = EcPath.extend p_sys ["Ring"; "IntID"; "exp"]
   let p_int_le    = _Int "le"
   let p_int_lt    = _Int "lt"
   let p_int_edivz = _IntDiv "edivz"
   let p_int_max   = _IntDiv "max"
-  let p_iteri     = EcPath.extend p_top ["Int"; "IterOp"; "iteri"]
-  let p_iter      = EcPath.extend p_top ["Int"; "IterOp"; "iter"]
-  let p_fold      = EcPath.extend p_top ["Int"; "fold"] 
+  let p_iteri     = EcPath.extend p_sys ["Int"; "IterOp"; "iteri"]
+  let p_iter      = EcPath.extend p_sys ["Int"; "IterOp"; "iter"]
+  let p_fold      = EcPath.extend p_sys ["Int"; "fold"] 
 end
 
 (* -------------------------------------------------------------------- *)
 module CI_xint = struct
   let i_Xint  = "Xint"
-  let p_Xint  = EcPath.pqname p_top i_Xint
+  let p_Xint  = EcPath.pqname p_sys i_Xint
   let _Xint   = fun x -> EcPath.pqname p_Xint x
   let mk_Xint = _Xint
 
@@ -136,7 +142,7 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Xreal = struct
   let i_Xreal  = "Xreal"
-  let p_Xreal  = EcPath.pqname p_top i_Xreal
+  let p_Xreal  = EcPath.pqname p_sys i_Xreal
   let _Xreal   = fun x -> EcPath.pqname p_Xreal x
   let mk_Xreal = _Xreal
 
@@ -173,14 +179,14 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Real = struct
   let i_Real = "CoreReal"
-  let p_Real = EcPath.pqname p_top i_Real
+  let p_Real = EcPath.pqname p_sys i_Real
   let p_real = _Pervasive "real"
 
-  let p_RealExtra = EcPath.pqname p_top "Real"
+  let p_RealExtra = EcPath.pqname p_sys "Real"
 
 
   let p_RealOrder =
-    EcPath.extend p_top ["StdOrder"; "RealOrder"]
+    EcPath.extend p_sys ["StdOrder"; "RealOrder"]
 
   let _Real = fun x -> EcPath.pqname p_Real x
 
@@ -190,11 +196,11 @@ module CI_Real = struct
   let p_real_add    = _Real "add"
   let p_real_mul    = _Real "mul"
   let p_real_inv    = _Real "inv"
-  let p_real_pow    = EcPath.extend p_top ["Real"; "Rfield"; "exp"]
+  let p_real_pow    = EcPath.extend p_sys ["Real"; "Rfield"; "exp"]
   let p_real_le     = _Real "le"
   let p_real_lt     = _Real "lt"
   let p_real_of_int = _Real "from_int"
-  let p_real_abs    = EcPath.extend p_top ["Real"; "`|_|"]
+  let p_real_abs    = EcPath.extend p_sys ["Real"; "`|_|"]
 
   let real_lemma name =
     EcPath.pqname p_RealExtra name
@@ -207,7 +213,7 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Pred = struct
   let i_Pred  = "Logic"
-  let p_Pred  = EcPath.pqname p_top i_Pred
+  let p_Pred  = EcPath.pqname p_sys i_Pred
 
   let _Pred x = EcPath.pqname p_Pred x
   let p_predT = _Pred "predT"
@@ -217,13 +223,13 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Distr = struct
   let i_Distr = "Distr"
-  let p_Distr = EcPath.pqname p_top i_Distr
+  let p_Distr = EcPath.pqname p_sys i_Distr
   let p_distr = _Pervasive "distr"
   let _Distr  = fun x -> EcPath.pqname p_Distr x
 
-  let p_dbool      = EcPath.extend p_top ["DBool"; "dbool"]
+  let p_dbool      = EcPath.extend p_sys ["DBool"; "dbool"]
   let p_dbitstring = EcPath.extend p_Distr ["Dbitstring"; "dbitstring"]
-  let p_dinter     = EcPath.extend p_top ["DInterval"; "dinter"]
+  let p_dinter     = EcPath.extend p_sys ["DInterval"; "dinter"]
   let p_dunit      = EcPath.extend p_Distr ["MUnit"; "dunit"]
   let p_dmap       = EcPath.extend p_Distr ["dmap"]
   let p_dlet       = EcPath.extend p_Distr ["dlet"]
@@ -239,7 +245,7 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Sum = struct
   let i_Sum = "RealSeries"
-  let p_Sum = EcPath.pqname p_top i_Sum
+  let p_Sum = EcPath.pqname p_sys i_Sum
 
   let p_sum = EcPath.extend p_Sum ["sum"]
 end
@@ -247,7 +253,7 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Map = struct
   let i_Map = "CoreMap"
-  let p_Map = EcPath.pqname p_top i_Map
+  let p_Map = EcPath.pqname p_sys i_Map
   let _Map  = fun x -> EcPath.pqname p_Map x
 
   let p_map = _Map "map"
@@ -259,7 +265,7 @@ end
 (* -------------------------------------------------------------------- *)
 module CI_Logic = struct
   let i_Logic  = "Tactics"
-  let p_Logic  = EcPath.pqname p_top i_Logic
+  let p_Logic  = EcPath.pqname p_sys i_Logic
   let _Logic   = fun x -> EcPath.pqname p_Logic x
   let mk_logic = _Logic
 

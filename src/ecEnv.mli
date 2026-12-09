@@ -47,6 +47,7 @@ val root    : env -> EcPath.path
 val mroot   : env -> EcPath.mpath
 val xroot   : env -> EcPath.xpath option
 val astop   : env -> env
+val reroot  : path -> env -> env
 val scope   : env -> scope
 
 (* -------------------------------------------------------------------- *)
@@ -71,6 +72,7 @@ val pp_lookup_failure : Format.formatter -> lookup_error -> unit
 
 exception LookupFailure of lookup_error
 exception DuplicatedBinding of symbol
+exception ReservedBinding of symbol
 
 (* -------------------------------------------------------------------- *)
 exception NotReducible
@@ -296,6 +298,7 @@ module Theory : sig
   type compiled
 
   type compiled_theory = private {
+    root     : path;
     name     : symbol;
     ctheory  : t;
     compiled : compiled;

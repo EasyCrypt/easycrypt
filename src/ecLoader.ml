@@ -123,7 +123,7 @@ let locate ?(namespaces = [None]) (name : string) (ecl : ecloader) =
   if not (EcRegexp.match_ (`S "^[a-zA-Z0-9_]+$") name) then
     None
   else
-    let locate kind ((inamespace, idir), _) =
+    let locate namespaces kind ((inamespace, idir), _) =
       let name =
         match kind with
         | `Ec  -> Printf.sprintf "%s.ec"  name
@@ -158,10 +158,24 @@ let locate ?(namespaces = [None]) (name : string) (ecl : ecloader) =
             |> Option.map (fun name -> (inamespace, Filename.concat idir name, kind))
     in
 
+    (* A system file may also be found through another directory, e.g.
+       the one of the file being compiled. *)
+    let normalize ((nm, filename, kind) as x) =
+      if nm <> None then x else
+        let same (_, sysfile, _) =
+          try
+            let st1 = Unix.stat filename and st2 = Unix.stat sysfile in
+            st1.Unix.st_dev = st2.Unix.st_dev && st1.Unix.st_ino = st2.Unix.st_ino
+          with Unix.Unix_error _ -> false in
+        match List.opick (locate [Some `System] kind) ecl.ecl_idirs with
+        | Some ((_, sysfile, _) as sys) when same sys -> (Some `System, sysfile, kind)
+        | _ -> x
+    in
+
     match
       List.rev_pmap
-        (fun kind -> List.opick (locate kind) ecl.ecl_idirs)
+        (fun kind -> List.opick (locate namespaces kind) ecl.ecl_idirs)
         [`Ec; `EcA]
     with
-    | [x] -> Some x
+    | [x] -> Some (normalize x)
     | _   -> None

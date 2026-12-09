@@ -1670,6 +1670,10 @@ let astop scenv =
   if scenv.sc_insec then hierror "can not require inside a section";
   { scenv with sc_env = EcEnv.astop scenv.sc_env }
 
+let reroot root scenv =
+  assert (not scenv.sc_insec);
+  { scenv with sc_env = EcEnv.reroot root scenv.sc_env }
+
 (* -----------------------------------------------------------*)
 let check_item scenv item =
   let prefix = EcEnv.root scenv.sc_env in

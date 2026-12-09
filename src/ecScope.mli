@@ -200,8 +200,9 @@ module Theory : sig
 
   (* start/finish adding a new top-level required theory, not using loader
    *
-   * [require_start] enters the theory, with the given name and theory mode,
-   * starting from the initial scope
+   * [require_start] enters the theory, with the given required info and
+   * theory mode, starting from the initial scope. The theory is entered
+   * under the root of its namespace (see [EcCoreLib.p_sys]).
    *
    * [require_finish old new_ ri] exits the top-level theory of [new_],
    * resulting in a new scope, new', and a new loaded theory, th, and then
@@ -211,7 +212,7 @@ module Theory : sig
        the loaded theories of old with the updated map
    *   otherwise, it requires ri in the result of replacing the
        the loaded theories of new' with the updated map *)
-  val require_start  : scope -> symbol -> thmode -> scope
+  val require_start  : scope -> required_info -> thmode -> scope
   val require_finish : ?old:scope option -> new_:scope -> required_info -> scope
 
   val add_clears : (pqsymbol option) list -> scope -> scope

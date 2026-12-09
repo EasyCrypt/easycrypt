@@ -5,7 +5,7 @@ module Json = Yojson
 
 (* -------------------------------------------------------------------- *)
 module Version = struct
-  let current : int = 4
+  let current : int = 5
 end
 
 (* -------------------------------------------------------------------- *)
@@ -22,9 +22,14 @@ type ecotrace1 = { goals: string list; messages: string; }
 
 type ecotrace = (ecorange * ecotrace1) list
 
+module Mdep = EcMaps.Map.Make(struct
+  type t = EcLoader.namespace option * string
+  let compare = Stdlib.compare
+end)
+
 type eco = {
   eco_root    : ecoroot;
-  eco_depends : ecodepend Mstr.t;
+  eco_depends : ecodepend Mdep.t;
   eco_trace   : ecotrace option;
 }
 
@@ -87,8 +92,18 @@ let digest_to_json (data : Digest.t) : Json.t =
   `String (Digest.to_hex data)
 
 (* -------------------------------------------------------------------- *)
-let namespace_of_json (date : Json.t) : string =
-  match date with `String x -> x | _ -> raise InvalidEco
+let namespace_to_json (nm : EcLoader.namespace option) : Json.t =
+  match nm with
+  | None            -> `Null
+  | Some `System    -> `Assoc [("system", `Bool true)]
+  | Some (`Named x) -> `Assoc [("named" , `String x)]
+
+let namespace_of_json (data : Json.t) : EcLoader.namespace option =
+  match data with
+  | `Null -> None
+  | `Assoc [("system", `Bool true)] -> Some `System
+  | `Assoc [("named" , `String x)]  -> Some (`Named x)
+  | _ -> raise InvalidEco
 
 (* -------------------------------------------------------------------- *)
 let ecoroot_to_map (ecor : ecoroot) : (string * Json.t) list =
@@ -161,28 +176,39 @@ let ecodepend_of_json (data : Json.t) : ecodepend =
       (ecor, direct)
 
   | _ ->
-      assert false
-
-(* -------------------------------------------------------------------- *)
-let depends_of_json (data : Json.t) : ecodepend Mstr.t =
-  match data with
-  | `Assoc data ->
-      Mstr.of_list
-        (List.map (EcUtils.snd_map ecodepend_of_json) data)
-
-  | _ ->
       raise InvalidEco
 
 (* -------------------------------------------------------------------- *)
+let depends_to_json (depends : ecodepend Mdep.t) : Json.t =
+  let for1 ((nm, name), depend) =
+    `Assoc [
+      ("namespace", namespace_to_json nm);
+      ("name"     , `String name);
+      ("depend"   , ecodepend_to_json depend);
+    ]
+  in `List (List.map for1 (Mdep.bindings depends))
+
+let depends_of_json (data : Json.t) : ecodepend Mdep.t =
+  let for1 (data : Json.t) =
+    match data with
+    | `Assoc data ->
+        let data   = Mstr.of_list data in
+        let nm     = namespace_of_json (Mstr.find_exn InvalidEco "namespace" data) in
+        let name   = string_of_json (Mstr.find_exn InvalidEco "name" data) in
+        let depend = ecodepend_of_json (Mstr.find_exn InvalidEco "depend" data) in
+        ((nm, name), depend)
+    | _ -> raise InvalidEco
+  in Mdep.of_list (list_of_json for1 data)
+
+(* -------------------------------------------------------------------- *)
 let to_json (eco : eco) : Json.t =
-  let depends = Mstr.bindings (Mstr.map ecodepend_to_json eco.eco_depends) in
 
   `Assoc
     [ "version", `Int Version.current;
       "echash" , `String EcVersion.hash;
       "root"   , ecoroot_to_json eco.eco_root;
       "trace"  , trace_to_json eco.eco_trace;
-      "depends", `Assoc depends ]
+      "depends", depends_to_json eco.eco_depends ]
 
 (* -------------------------------------------------------------------- *)
 let of_json (data : Json.t) : eco =
@@ -219,7 +245,7 @@ let get_eco_filename filename =
   Filename.remove_extension filename ^ ".eco"
 
 (* ---------------------------------------------------------------------- *)
-type loader = string ->
+type loader = EcLoader.namespace option -> string ->
   (EcLoader.namespace option * string * EcLoader.kind) option
 
 let check_eco loader filename =
@@ -258,13 +284,13 @@ let check_eco loader filename =
 
     check_digest filename eco.eco_root;
 
-    let doit name (d, _) =
-      match loader name with
-      | None ->
-          raise E.BadEco
-      | Some (_, filename, _) ->
+    let doit (nm, name) (d, _) =
+      match loader nm name with
+      | Some (nm', filename, _) when nm' = nm ->
           check_digest filename d
+      | _ ->
+          raise E.BadEco
 
-    in EcMaps.Mstr.iter doit eco.eco_depends; true
+    in Mdep.iter doit eco.eco_depends; true
 
   with E.BadEco -> false

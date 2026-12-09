@@ -104,8 +104,8 @@ let pr_mu1_le_eq_mu1 pr_m f args resv k fresh_id d =
     f_eq (f_pr pr_m f args {m;inv=f_eq resv.inv k}) (f_mu_x d k) in
   f_imp f_ll (f_imp f_le_mu1 concl)
 
-let p_List = [EcCoreLib.i_top; "List"]
-let p_BRA  = [EcCoreLib.i_top; "StdBigop"; "Bigreal"; "BRA"]
+let p_List = [EcCoreLib.i_sys; "List"]
+let p_BRA  = [EcCoreLib.i_sys; "StdBigop"; "Bigreal"; "BRA"]
 let p_list_has = EcPath.fromqsymbol (p_List, "has")
 let p_BRA_big = EcPath.fromqsymbol (p_BRA, "big")
 

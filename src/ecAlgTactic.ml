@@ -10,7 +10,7 @@ open EcAlgebra
 module Axioms = struct
   open EcDecl
 
-  let tmod  = EcPath.fromqsymbol ([EcCoreLib.i_top; "AlgTactic"], "Requires")
+  let tmod  = EcPath.fromqsymbol ([EcCoreLib.i_sys; "AlgTactic"], "Requires")
   let tname = "domain"
 
 

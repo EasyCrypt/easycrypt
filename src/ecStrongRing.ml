@@ -31,10 +31,10 @@ let algerror tc =
 
 (* -------------------------------------------------------------------- *)
 let prewrite =
-  EcPath.extend EcCoreLib.p_top ["Ring"; "rw_algebra"]
+  EcPath.extend EcCoreLib.p_sys ["Ring"; "rw_algebra"]
 
 let prewrite_inj =
-  EcPath.extend EcCoreLib.p_top ["Ring"; "inj_algebra"]
+  EcPath.extend EcCoreLib.p_sys ["Ring"; "inj_algebra"]
 
 let get_injection env p =
   try

@@ -6,7 +6,7 @@ require import AllCore List FSet.
 
 (* --- result type mismatch ------------------------------------------ *)
 
-expect fail "operator `Top.List.filter' cannot be applied to arguments of type:
+expect fail "operator `List.filter' cannot be applied to arguments of type:
   [1]: int -> bool
   [2]: int list
 its type is
@@ -23,7 +23,7 @@ op choose (s : int fset) : int fset =
 
 op h : 'a -> 'a * 'a.
 
-expect fail "operator `Top.h' cannot be applied to arguments of type:
+expect fail "operator `h' cannot be applied to arguments of type:
   [1]: int
 its type is
   'a -> 'a * 'a
@@ -38,7 +38,7 @@ op bad_result : int = h 0.
 
 (* --- argument mismatch --------------------------------------------- *)
 
-expect fail "operator `Top.List.filter' cannot be applied to arguments of type:
+expect fail "operator `List.filter' cannot be applied to arguments of type:
   [1]: int -> int
   [2]: int list
 its #1 argument is expected to have type
@@ -48,7 +48,7 @@ but is applied to a value of type
 op bad_arg (s : int list) : int list =
   List.filter (fun (i : int) => i) s.
 
-expect fail "operator `Top.List.map' cannot be applied to arguments of type:
+expect fail "operator `map' cannot be applied to arguments of type:
   [1]: int -> int
   [2]: bool list
 its type is
@@ -63,7 +63,7 @@ but is applied to a value of type
 op bad_ho : bool list =
   List.map (fun (x : int) => x + 1) [true].
 
-expect fail "operator `Top.List.foldr' cannot be applied to arguments of type:
+expect fail "operator `foldr' cannot be applied to arguments of type:
   [1]: int -> bool -> bool
   [2]: int
   [3]: int list
@@ -81,7 +81,7 @@ op bad_fold : int =
 
 (* --- arity mismatch / under-application ---------------------------- *)
 
-expect fail "operator `Top.List.size' cannot be applied to arguments of type:
+expect fail "operator `size' cannot be applied to arguments of type:
   [1]: int list
   [2]: int list
 its type is
@@ -94,7 +94,7 @@ op bad_arity (s : int list) : int =
 
 op k : int -> int -> int.
 
-expect fail "operator `Top.k' cannot be applied to arguments of type:
+expect fail "operator `k' cannot be applied to arguments of type:
   [1]: int
 it returns a value of type
   int -> int
@@ -107,7 +107,7 @@ op bad_underapp : int = k 0.
 
 op poly : 'a -> 'a -> int.
 
-expect fail "operator `Top.poly' cannot be applied to arguments of type:
+expect fail "operator `poly' cannot be applied to arguments of type:
   [1]: int
   [2]: bool
 its type is
@@ -120,7 +120,7 @@ but is applied to a value of type
   bool"
 op bad_poly : int = poly 0 true + 2.
 
-expect fail "operator `Top.poly' cannot be applied to arguments of type:
+expect fail "operator `poly' cannot be applied to arguments of type:
   [1]: #a * #b
   [2]: int
 its type is
@@ -135,7 +135,7 @@ op bad_partial : int = poly (witness, witness) 0.
 
 op poly2 : 'a -> 'b -> 'b.
 
-expect fail "operator `Top.poly2' cannot be applied to arguments of type:
+expect fail "operator `poly2' cannot be applied to arguments of type:
   [1]: int
   [2]: bool
 its type is
@@ -156,17 +156,17 @@ expect fail "`+' cannot be applied to arguments of type:
   [1]: bool
   [2]: int
 the candidates cannot be applied:
-  [operator `Top.Xint.+']:
+  [operator `Xint.+']:
     its #1 argument is expected to have type
       xint
     but is applied to a value of type
       bool
-  [operator `Top.Real.+']:
+  [operator `Real.+']:
     its #1 argument is expected to have type
       real
     but is applied to a value of type
       bool
-  [operator `Top.Int.+']:
+  [operator `Int.+']:
     its #1 argument is expected to have type
       int
     but is applied to a value of type
@@ -177,17 +177,17 @@ expect fail "`+' cannot be applied to arguments of type:
   [1]: int
   [2]: bool
 the candidates cannot be applied:
-  [operator `Top.Xint.+']:
+  [operator `Xint.+']:
     its #1 argument is expected to have type
       xint
     but is applied to a value of type
       int
-  [operator `Top.Real.+']:
+  [operator `Real.+']:
     its #1 argument is expected to have type
       real
     but is applied to a value of type
       int
-  [operator `Top.Int.+']:
+  [operator `Int.+']:
     its #2 argument is expected to have type
       int
     but is applied to a value of type
@@ -201,13 +201,13 @@ import A B.
 expect fail "`cand' cannot be applied to arguments of type:
   [1]: bool
 the candidates cannot be applied:
-  [operator `Top.B.cand']:
+  [operator `B.cand']:
     it returns a value of type
       bool
     but a value of type
       int
     was expected
-  [operator `Top.A.cand']:
+  [operator `A.cand']:
     its #1 argument is expected to have type
       int
     but is applied to a value of type
@@ -274,7 +274,7 @@ the candidates cannot be applied:
     it has type
       bool
     it is applied to 1 argument(s) but takes at most 0
-  [operator `Top.mix']:
+  [operator `mix']:
     its #1 argument is expected to have type
       bool
     but is applied to a value of type

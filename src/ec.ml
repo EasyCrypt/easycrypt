@@ -691,13 +691,13 @@ let main () =
               eco_digest  = Digest.file input;
               eco_kind    = kind;
             };
-            eco_depends = EcMaps.Mstr.of_list (
+            eco_depends = EcEco.Mdep.of_list (
               List.map
                 (fun (x : EcScope.required_info) ->
                    let ecr = EcEco.{
                      eco_digest = x.rqd_digest;
                      eco_kind   = x.rqd_kind;
-                   } in (x.rqd_name, (ecr, x.rqd_direct)))
+                   } in ((x.rqd_namespace, x.rqd_name), (ecr, x.rqd_direct)))
                 (EcScope.Theory.required scope));
             eco_trace = Option.map mktrace state.trace;
         } in
