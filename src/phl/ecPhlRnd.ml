@@ -241,7 +241,14 @@ module Core = struct
           let bounded_distr = map_ss_inv2 f_eq (map_ss_inv2 (f_mu env) distr event) f_r1 in
           let post = map_ss_inv2 f_and (bhs_po bhs) bounded_distr in
           let concl = f_bdHoareS (snd bhs.bhs_m) (bhs_pr bhs) s post bhs.bhs_cmp (bhs_bd bhs) in
-          FApi.xmutate1 tc `Rnd [concl]
+          (* For [=], the runs of [s] that end in [Q] with a sub-distribution
+             [d] would not be counted. This cannot happen when [bd = 1]:
+             almost all runs end in [Q] with a lossless [d]. *)
+          let lossless =
+            if bhs.bhs_cmp <> FHeq || f_equal (bhs_bd bhs).inv f_r1.inv then [] else
+            let post = map_ss_inv2 f_imp (bhs_po bhs) bounded_distr in
+            [f_hoareS (snd bhs.bhs_m) (bhs_pr bhs) s (POE.lift post)] in
+          FApi.xmutate1 tc `Rnd (concl :: lossless)
         else
           let event = {m;inv=mk_event ty_distr} in
           let bounded_distr = map_ss_inv2 f_cmp (map_ss_inv2 (f_mu env) distr event) bound in
