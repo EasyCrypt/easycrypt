@@ -329,12 +329,26 @@ type prelude = {
 
 type thloaded = EcEnv.Theory.compiled_theory
 
+(* -------------------------------------------------------------------- *)
+module Mrqd = EcMaps.Map.Make(struct
+  type t = EcLoader.namespace option * symbol
+  let compare = Stdlib.compare
+end)
+
+let rqd_key (ri : required_info) =
+  (ri.rqd_namespace, ri.rqd_name)
+
+let rqd_root (ri : required_info) =
+  match ri.rqd_namespace with
+  | Some `System -> EcCoreLib.p_sys
+  | Some (`Named _) | None -> EcCoreLib.p_top
+
 type scope = {
   sc_name     : (symbol * EcTheory.thmode);
   sc_env      : EcSection.scenv;
   sc_top      : scope option;
   sc_prelude  : ([`Frozen | `InPrelude] * prelude);
-  sc_loaded   : (thloaded * required) Msym.t;
+  sc_loaded   : (thloaded * required) Mrqd.t;
   sc_required : required;
   sc_clears   : path list;
   sc_pr_uc    : proof_uc option;
@@ -446,7 +460,7 @@ let empty (gstate : EcGState.gstate) =
     sc_env        = EcSection.initial env;
     sc_top        = None;
     sc_prelude    = (`InPrelude, { pr_env = env; pr_required = []; });
-    sc_loaded     = Msym.empty;
+    sc_loaded     = Mrqd.empty;
     sc_required   = [];
     sc_clears     = [];
     sc_pr_uc      = None;
@@ -1857,7 +1871,7 @@ module Theory = struct
   let required (scope : scope) (rqd : required_info) =
     assert (scope.sc_pr_uc = None);
     List.exists (fun x ->
-        if x.rqd_name = rqd.rqd_name then (
+        if rqd_key x = rqd_key rqd then (
           if (x.rqd_digest <> rqd.rqd_digest) then begin
             let fullname (ri : required_info) =
               let namespace =
@@ -1875,9 +1889,9 @@ module Theory = struct
       scope.sc_required
 
   (* ------------------------------------------------------------------ *)
-  let mark_as_direct (scope : scope) (name : symbol) =
+  let mark_as_direct (scope : scope) (name : required_info) =
     let for1 rq =
-      if   rq.rqd_name = name
+      if   rqd_key rq = rqd_key name
       then { rq with rqd_direct = true }
       else rq
     in { scope with sc_required = List.map for1 scope.sc_required }
@@ -1907,7 +1921,7 @@ module Theory = struct
     if required scope id then
       scope
     else
-      match Msym.find_opt id.rqd_name scope.sc_loaded with
+      match Mrqd.find_opt (rqd_key id) scope.sc_loaded with
       | Some (rth, ids) ->
           let scope = List.fold_right require_loaded ids scope in
           let env   = EcSection.require rth scope.sc_env in
@@ -1921,7 +1935,7 @@ module Theory = struct
   let update_with_required ~(dst : scope) ~(src : scope) =
     let dst =
       let sc_loaded =
-        Msym.union
+        Mrqd.union
           (fun _ x y -> assert (x ==(*phy*) y); Some x)
           dst.sc_loaded src.sc_loaded
       in { dst with sc_loaded }
@@ -2023,9 +2037,12 @@ module Theory = struct
         "end-of-file while processing proof %s" (fst scope.sc_name)
 
   (* -------------------------------------------------------------------- *)
-  let require_start (scope : scope) (thname : symbol) (mode : thmode)
+  let require_start (scope : scope) (ri : required_info) (mode : thmode)
         : scope =
-    let new_ = enter (for_loading scope) mode thname `Global in
+    let scope = for_loading scope in
+    let scope =
+      { scope with sc_env = EcSection.reroot (rqd_root ri) scope.sc_env } in
+    let new_ = enter scope mode ri.rqd_name `Global in
     { new_ with sc_env = EcSection.astop new_.sc_env }
 
   let require_finish ?(old : scope option = None) ~(new_ : scope)
@@ -2034,7 +2051,7 @@ module Theory = struct
     assert (ri.rqd_name = name1);
     let scope =
       { (odfl new_ old) with sc_loaded =
-          Msym.add ri.rqd_name (oget cth, rqs) new_.sc_loaded; } in
+          Mrqd.add (rqd_key ri) (oget cth, rqs) new_.sc_loaded; } in
     bump_prelude (require_loaded ri scope)
 
   let require (scope : scope) ((name, mode) : required_info * thmode) loader =
@@ -2042,14 +2059,14 @@ module Theory = struct
 
     if required scope name then begin
       if   name.rqd_direct
-      then mark_as_direct scope name.rqd_name
+      then mark_as_direct scope name
       else scope
     end else
-      match Msym.find_opt name.rqd_name scope.sc_loaded with
+      match Mrqd.find_opt (rqd_key name) scope.sc_loaded with
       | Some _ -> require_loaded name scope
       | None ->
         try
-          let imported = require_start scope name.rqd_name mode in
+          let imported = require_start scope name mode in
           let thname   = fst imported.sc_name in
           let imported = loader imported in
           check_end_required imported thname;
@@ -2430,7 +2447,7 @@ module Ty = struct
 
     let cname = Option.map unloc subtype.pst_cname in
     let npath = ofold ((^~) EcPath.pqname) (EcEnv.root env) cname in
-    let cpath = EcPath.fromqsymbol ([EcCoreLib.i_top], "Subtype") in
+    let cpath = EcPath.fromqsymbol ([EcCoreLib.i_sys], "Subtype") in
     let theory = EcEnv.Theory.by_path ~mode:`Abstract cpath env in
 
     let renames =
@@ -2570,10 +2587,10 @@ module Ty = struct
   (* ------------------------------------------------------------------ *)
   (* FIXME section: those path does not exists ...
      futhermode Ring.ZModule is an abstract theory *)
-  let p_zmod    = EcPath.fromqsymbol ([EcCoreLib.i_top; "Ring"; "ZModule"], "zmodule")
-  let p_ring    = EcPath.fromqsymbol ([EcCoreLib.i_top; "Ring"; "ComRing"], "ring"   )
-  let p_idomain = EcPath.fromqsymbol ([EcCoreLib.i_top; "Ring"; "IDomain"], "idomain")
-  let p_field   = EcPath.fromqsymbol ([EcCoreLib.i_top; "Ring"; "Field"  ], "field"  )
+  let p_zmod    = EcPath.fromqsymbol ([EcCoreLib.i_sys; "Ring"; "ZModule"], "zmodule")
+  let p_ring    = EcPath.fromqsymbol ([EcCoreLib.i_sys; "Ring"; "ComRing"], "ring"   )
+  let p_idomain = EcPath.fromqsymbol ([EcCoreLib.i_sys; "Ring"; "IDomain"], "idomain")
+  let p_field   = EcPath.fromqsymbol ([EcCoreLib.i_sys; "Ring"; "Field"  ], "field"  )
 
   (* ------------------------------------------------------------------ *)
   let ring_of_symmap ?name env ty kind symbols =
@@ -2886,7 +2903,7 @@ module Circuit = struct
     let name      = String.concat "_" ("BVA" :: EcPath.tolist bspath) (* FIXME PY: not stable *) in
 
     let preclone =
-      { path      = EcPath.fromqsymbol (["Top"; "QFABV"], "BV")
+      { path      = EcPath.fromqsymbol ([EcCoreLib.i_sys; "QFABV"], "BV")
       ; name      = name
       ; local     = local
       ; types_    = [([], "bv"), bspath, `Inline `Keep]
@@ -2953,7 +2970,7 @@ module Circuit = struct
     let name      = String.concat "_" ("BVA" :: EcPath.tolist bspath) in
 
     let preclone =
-      { path      = EcPath.fromqsymbol (["Top"; "QFABV"], "A")
+      { path      = EcPath.fromqsymbol ([EcCoreLib.i_sys; "QFABV"], "A")
       ; name      = name
       ; local     = local
       ; types_    = [([], "t"), bspath, `Inline `Keep]
@@ -3227,7 +3244,7 @@ module Circuit = struct
       ) cltheories in
 
     let preclone =
-      { path      = EcPath.fromqsymbol (["Top"; "QFABV"; "BVOperators"], subname)
+      { path      = EcPath.fromqsymbol ([EcCoreLib.i_sys; "QFABV"; "BVOperators"], subname)
       ; name      = name
       ; local     = local
       ; types_    = types_

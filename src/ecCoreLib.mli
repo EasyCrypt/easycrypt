@@ -23,6 +23,10 @@ val i_top  : symbol
 val i_self : symbol
 val p_top  : path
 
+(* The root under which the theories of the system library are bound *)
+val i_sys  : symbol
+val p_sys  : path
+
 (* -------------------------------------------------------------------- *)
 val i_Pervasive : symbol
 val p_Pervasive : path

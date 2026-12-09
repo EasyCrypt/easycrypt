@@ -424,6 +424,7 @@ let shorten_path
   let nm =
     match nm with
     | top :: nm when top = EcCoreLib.i_top -> nm
+    | top :: nm when top = EcCoreLib.i_sys -> nm
     | _ -> nm in
   let nm', x' = PPEnv.p_shorten ppe (cond p) (nm, x) in
   let plong, pshort = (nm, x), (nm', x') in

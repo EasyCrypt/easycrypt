@@ -428,9 +428,16 @@ end = struct
               instance
           end
         in
-        let pp_kind fmt = function
+        let pp_kind (long : bool) fmt = function
+          | `Op (p, _, _) when long ->
+              let (nm, x) = EcPath.toqsymbol p in
+              let nm =
+                match nm with
+                | r :: nm when r = EcCoreLib.i_top || r = EcCoreLib.i_sys -> nm
+                | _ -> nm in
+              Format.fprintf fmt "operator `%a'" EcSymbols.pp_qsymbol (nm, x)
           | `Op (p, _, _) ->
-              Format.fprintf fmt "operator `%a'" EcPrinting.pp_path p
+              Format.fprintf fmt "operator `%a'" (EcPrinting.pp_opname env) p
           | `Pv (pv, _) ->
               Format.fprintf fmt "program variable `%a'" (EcPrinting.pp_pv env) pv
           | `Lc (id, _) ->
@@ -458,7 +465,7 @@ end = struct
         in
         begin match failures with
         | [(cand, fail)] ->
-            msg "%a cannot be applied" pp_kind cand;
+            msg "%a cannot be applied" (pp_kind false) cand;
             pp_args ();
             msg "@[<v>%a@]" pp_details (cand, fail)
         | _ ->
@@ -468,7 +475,7 @@ end = struct
             List.iter
               (fun (cand, fail) ->
                 msg "  [%a]:@\n    @[<v>%a@]@\n"
-                  pp_kind cand pp_details (cand, fail))
+                  (pp_kind true) cand pp_details (cand, fail))
               failures
         end
 

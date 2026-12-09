@@ -59,7 +59,7 @@ let itemkind_lookup_path (ik : itemkind) (q : EcSymbols.qsymbol) (env : EcEnv.en
 (* -------------------------------------------------------------------- *)
 let rec bot_env_of_qsymbol (q : EcSymbols.qsymbol) (env : EcEnv.env)=
   match fst q with
-  | [] | ["Top"] -> env
+  | [] | ["Top"] | ["System"] -> env
   | x :: xs ->
     let p = EcEnv.Theory.lookup_path ~mode:`All ([], x) env in
     let env = EcEnv.Theory.env_of_theory p env in
@@ -70,7 +70,7 @@ let filename_of_path ?(ext : string option) (rth : string) (p : EcPath.path) =
   match fst qs with
   | [] -> assert false
   | ["Top"] -> c_filename ?ext [rth]
-  | "Top" :: ts ->
+  | ("Top" | "System") :: ts ->
       let reqrt = (List.hd ts) in
       if from_stdlib reqrt then
         Filename.concat (stdlib_doc_dp reqrt) (c_filename ?ext ts)
