@@ -78,6 +78,14 @@ If the conclusion is a probabilistic Hoare logic statement judgement whose progr
     which can be provided explicitly. When $E$ is not
     specified, it is inferred from the current postcondition.
 
+    When no event is given and the postcondition `Q` does not mention
+    the sampled variable, `rnd` instead requires `Q` to hold after the
+    preceding statements, with the same bound, together with
+    `mu d predT = 1%r`. Unless the bound is `1%r`, it also emits the
+    goal `hoare[s : P ==> Q => mu d predT = 1%r]`, where `s` are the
+    preceding statements: the runs that end in `Q` with a
+    sub-distribution would otherwise not be counted.
+
 .. ecproof::
    :title: Probabilistic Hoare logic example (exact probability)
 
