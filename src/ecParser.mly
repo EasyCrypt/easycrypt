@@ -1515,11 +1515,11 @@ base_instr:
 | x=lvalue LARROW e=expr
     { PSasgn (x, e) }
 
-| x=lvalue LEAT f=loc(fident) LPAREN es=loc(plist0(expr, COMMA)) RPAREN
-    { PScall (Some x, f, es) }
+| x=lvalue LEAT f=loc(fident) ix=loc(idx_app)? LPAREN es=loc(plist0(expr, COMMA)) RPAREN
+    { PScall (Some x, (f, ix), es) }
 
-| f=loc(fident) LPAREN es=loc(plist0(expr, COMMA)) RPAREN
-    { PScall (None, f, es) }
+| f=loc(fident) ix=loc(idx_app)? LPAREN es=loc(plist0(expr, COMMA)) RPAREN
+    { PScall (None, (f, ix), es) }
 
 | RAISE ex=expr
     { PSraise ex }
@@ -1616,9 +1616,10 @@ fun_def_body:
     }
 
 fun_decl:
-| x=lident pd=param_decl ty=prefix(COLON, loc(type_exp))?
+| x=lident idx=loption(idxvars_decl) pd=param_decl ty=prefix(COLON, loc(type_exp))?
     { let frestr = { pmre_name = x; pmre_orcls = None; } in
       { pfd_name     = x;
+        pfd_idxvars  = idx;
         pfd_tyargs   = pd;
         pfd_tyresult = odfl (mk_loc x.pl_loc PTunivar) ty;
         pfd_uses     = frestr; }
@@ -1787,9 +1788,10 @@ signature_item:
         { inp_in_params = false; inp_qident = x;  }))
       in `Include (i, xs, qs) }
 
-| PROC x=lident pd=param_decl COLON ty=loc(type_exp) orcls=option(oracle_restr)
+| PROC x=lident idx=loption(idxvars_decl) pd=param_decl COLON ty=loc(type_exp) orcls=option(oracle_restr)
     { `FunctionDecl
          { pfd_name     = x;
+           pfd_idxvars  = idx;
            pfd_tyargs   = pd;
            pfd_tyresult = ty;
            pfd_uses     = { pmre_name = x; pmre_orcls = orcls; } } }

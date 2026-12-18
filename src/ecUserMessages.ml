@@ -46,6 +46,9 @@ end = struct
         msg "its return type is %a instead of %a"
           pp_type got pp_type ex
 
+    | MF_iparams (ex, got) ->
+        msg "it has %d index parameter(s) instead of %d" got ex
+
     | MF_restr (env, `Sub sx) ->
         let ppe = EcPrinting.PPEnv.ofenv env in
         msg "the function is not allowed to use %a"

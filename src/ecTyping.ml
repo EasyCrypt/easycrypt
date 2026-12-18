@@ -35,6 +35,7 @@ type 'a suboreq       = [`Eq of 'a | `Sub of 'a ]
 type mismatch_funsig =
 | MF_targs     of ty * ty                               (* expected, got *)
 | MF_tres      of ty * ty                               (* expected, got *)
+| MF_iparams   of int * int                             (* expected, got *)
 | MF_restr     of EcEnv.env * Sx.t mismatch_sets
 
 type restr_failure = Sx.t * Sm.t
@@ -626,6 +627,20 @@ let check_item_compatible env mode (fin,oin) (fout,oout) =
 
   let check_item_err err =
     tymod_cnv_failure (E_TyModCnv_MismatchFunSig(fin.fs_name,err)) in
+
+  (* Both procedures must have the same number of index parameters;
+     the types are then compared with the index parameters of [fin]
+     renamed, position by position, to those of [fout]. *)
+  if List.compare_lengths fin.fs_iparams fout.fs_iparams <> 0 then
+    check_item_err
+      (MF_iparams (List.length fout.fs_iparams, List.length fin.fs_iparams));
+
+  let fin =
+    if List.is_empty fin.fs_iparams then fin else
+      let s =
+        EcSubst.add_idxvars EcSubst.empty fin.fs_iparams
+          (List.map (fun x -> TIVar x) fout.fs_iparams) in
+      { (EcSubst.subst_funsig s fin) with fs_iparams = fout.fs_iparams } in
 
   let (iargs, oargs) = (fin.fs_arg, fout.fs_arg) in
   let (ires , ores ) = (fin.fs_ret, fout.fs_ret) in
@@ -1732,6 +1747,68 @@ let transcall transexp env ue loc fsig args =
     (args, fsig.fs_ret)
 
 (* -------------------------------------------------------------------- *)
+(* Unification environment for the declaration of a procedure with
+   index parameters [idxparams]: no type variable, the index variables
+   are rigid.  The index variables are also bound as integers. *)
+let procdecl_unienv (env : EcEnv.env) (idxparams : psymbol list) =
+  let rec check_dup seen = function
+    | [] -> ()
+    | x :: xs ->
+        if List.mem (unloc x) seen then
+          tyerror x.pl_loc env (DuplicatedIndexVar (unloc x));
+        check_dup (unloc x :: seen) xs
+  in
+  check_dup [] idxparams;
+  let idxvars = List.map (fun x -> EcIdent.create (unloc x)) idxparams in
+  let ue = UE.create (Some { EcDecl.idxvars; tyvars = [] }) in
+  (ue, bind_idx_locals env ue)
+
+(* -------------------------------------------------------------------- *)
+(* Instantiate the index parameters of a procedure signature, with the
+   given indices if any, with fresh index unification variables
+   otherwise.  Returns the instantiated signature and the indices. *)
+let open_funsig
+  (env  : EcEnv.env)
+  (ue   : EcUnify.unienv)
+  (loc  : EcLocation.t)
+  (name : qsymbol)
+  (fsig : funsig)
+  (ix   : pidxannot located option)
+=
+  let params = { EcDecl.idxvars = fsig.fs_iparams; tyvars = [] } in
+  let nparams = List.length fsig.fs_iparams in
+
+  let tvi =
+    ix |> omap (fun ix ->
+      let nidx =
+        match unloc ix with
+        | IXunamed ix -> List.length ix
+        | IXnamed  ix -> List.length ix in
+      let positional =
+        match unloc ix with IXunamed _ -> true | IXnamed _ -> false in
+      if nidx > nparams || (positional && nidx <> nparams) then
+        tyerror ix.pl_loc env (InvalidIndexAppl (name, nparams, nidx));
+      transtvi env ue (mk_loc ix.pl_loc (TVIunamed (unloc ix, [])))) in
+
+  if List.is_empty fsig.fs_iparams then (fsig, []) else
+
+  let (subst, idx, _) =
+    try  UE.openty_r ue params tvi
+    with EcUnify.UnknownIndexVariable x ->
+      tyerror loc env (UnboundIndexVariable x) in
+
+  let fsig =
+    { fsig with
+        fs_iparams = [];
+        fs_arg     = ty_subst subst fsig.fs_arg;
+        fs_ret     = ty_subst subst fsig.fs_ret;
+        fs_anames  =
+          List.map
+            (fun ov -> { ov with ov_type = ty_subst subst ov.ov_type })
+            fsig.fs_anames; }
+  in (fsig, idx)
+
+(* -------------------------------------------------------------------- *)
 let trans_gamepath (env : EcEnv.env) gp =
   let loc = gp.pl_loc in
 
@@ -2162,12 +2239,13 @@ and transmodsig_body
     | `FunctionDecl f ->
       let name = f.pfd_name in
       names := name::!names;
+      let ue, tyenv = procdecl_unienv env f.pfd_idxvars in
       let tyargs =
         let tyargs =
           List.map
             (fun (x, ty) -> {
                  ov_name = omap unloc x.pl_desc;
-                 ov_type = transty_for_decl env ty }) f.pfd_tyargs
+                 ov_type = transty tp_nothing tyenv ue ty }) f.pfd_tyargs
         in
 
         let args = List.fold_left (fun names (x, _) ->
@@ -2183,14 +2261,14 @@ and transmodsig_body
         tyargs
       in
 
-      let resty = transty_for_decl env f.pfd_tyresult in
+      let resty = transty tp_nothing tyenv ue f.pfd_tyresult in
 
       let rname, calls = trans_restr_fun env env sa f.pfd_uses in
 
       assert (rname = name.pl_desc);
 
       let sig_ = { fs_name   = name.pl_desc;
-                   fs_iparams= [];
+                   fs_iparams= (UE.tparams ue).EcDecl.idxvars;
                    fs_arg    = ttuple (List.map ov_type tyargs);
                    fs_anames = tyargs;
                    fs_ret    = resty; }
@@ -2729,8 +2807,8 @@ and transstruct1 (env : EcEnv.env) (st : pstructure_item located) =
       [], items
 
   | Pst_fun (decl, body) -> begin
-      let ue  = UE.create (Some { EcDecl.idxvars = []; tyvars = [] }) in
       let env = EcEnv.Fun.enter decl.pfd_name.pl_desc env in
+      let ue, env = procdecl_unienv env decl.pfd_idxvars in
 
       (* Type-check function parameters / check for dups *)
       let params =
@@ -2758,6 +2836,8 @@ and transstruct1 (env : EcEnv.env) (st : pstructure_item located) =
       let locals  = List.map (fundef_check_decl (ty_subst ts) env) locals in
       let prelude = List.map (fundef_check_iasgn ts env) prelude in
 
+      if UE.closed_tv ue && not (UE.closed_iu ue) then
+        tyerror st.pl_loc env FreeIndexVariables;
       if not (UE.closed ue) then
         tyerror st.pl_loc env (OnlyMonoTypeAllowed None);
 
@@ -2774,7 +2854,7 @@ and transstruct1 (env : EcEnv.env) (st : pstructure_item located) =
         { f_name   = decl.pfd_name.pl_desc;
           f_sig    = {
             fs_name   = decl.pfd_name.pl_desc;
-            fs_iparams= [];
+            fs_iparams= (UE.tparams ue).EcDecl.idxvars;
             fs_arg    = ttuple (List.map (fun vd -> vd.v_type) params);
             fs_anames = List.map ovar_of_var params;
             fs_ret    = retty;
@@ -2974,13 +3054,15 @@ and transstmt
 and transinstr
   ?(map : ismap = Mstr.empty) (env : EcEnv.env) ue (i : pinstr)
 =
-  let transcall name args =
+  let transcall (name, ix) args =
     let fpath = trans_gamepath env name in
     let fsig  = (EcEnv.Fun.by_xpath fpath env).f_sig in
+    let qname = (List.map (unloc -| fst) (fst (unloc name)), unloc (snd (unloc name))) in
+    let (fsig, idx) = open_funsig env ue name.pl_loc qname fsig ix in
     let (args, ty) =
       transcall (transexp env `InProc ue) env ue name.pl_loc fsig args
     in
-      (fpath, args, ty)
+      (EcAst.xfun ~idx fpath, args, ty)
   in
 
   match i.pl_desc with
@@ -3018,13 +3100,13 @@ and transinstr
 
   | PScall (None, name, args) ->
       let (fpath, args, _rty) = transcall name (unloc args) in
-      [ i_call (None, EcAst.xfun fpath, args) ]
+      [ i_call (None, fpath, args) ]
 
   | PScall (Some lvalue, name, args) ->
       let lvalue, lty = translvalue ue env lvalue in
       let (fpath, args, rty) = transcall name (unloc args) in
-      unify_or_fail env ue name.pl_loc ~expct:lty rty;
-      [ i_call_lv i.pl_loc env lvalue (EcAst.xfun fpath) args ]
+      unify_or_fail env ue (fst name).pl_loc ~expct:lty rty;
+      [ i_call_lv i.pl_loc env lvalue fpath args ]
 
   | PSif ((pe, s), cs, sel) -> begin
       let rec for1_i (pe, s) sel =

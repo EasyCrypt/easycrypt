@@ -35,6 +35,7 @@ type 'a suboreq       = [`Eq of 'a | `Sub of 'a ]
 type mismatch_funsig =
 | MF_targs  of ty * ty                               (* expected, got *)
 | MF_tres   of ty * ty                               (* expected, got *)
+| MF_iparams of int * int                            (* expected, got *)
 | MF_restr  of EcEnv.env * Sx.t mismatch_sets
 
 type restr_failure = Sx.t * Sm.t

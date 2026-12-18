@@ -3745,9 +3745,17 @@ let pp_pvdecl ppe fmt v =
   Format.fprintf fmt "%s : %a" v.v_name (pp_type ppe) v.v_type
 
 let pp_funsig ?(with_sig = true) ppe fmt fs =
+  (* index parameters: [proc f {n m} (...)] *)
+  let pp_iparams fmt = function
+    | [] -> ()
+    | xs ->
+        Format.fprintf fmt " {%a} "
+          (pp_list " " (fun fmt x -> Format.pp_print_string fmt (EcIdent.name x))) xs
+  in
   if with_sig then
-    Format.fprintf fmt "@[<hov 2>proc %s(%a) :@ %a@]"
+    Format.fprintf fmt "@[<hov 2>proc %s%a(%a) :@ %a@]"
       fs.fs_name
+      pp_iparams fs.fs_iparams
       (pp_list ", " (pp_ovdecl ppe)) fs.fs_anames
       (pp_type ppe) fs.fs_ret
   else
