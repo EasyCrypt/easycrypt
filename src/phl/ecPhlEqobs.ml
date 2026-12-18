@@ -101,8 +101,12 @@ let init_sim env spec inv =
   }
 
 let default_spec sim fl fr eqo =
-  let eqi = sim.default_spec fl fr eqo in
   let env = sim.sim_env in
+  (* The specifications are judgments on procedures named by their
+     paths: procedures with index parameters are not supported. *)
+  if EcLowPhlGoal.has_iparams env fl || EcLowPhlGoal.has_iparams env fr then
+    raise EqObsInError;
+  let eqi = sim.default_spec fl fr eqo in
   let test (fl', fr', eqi') =
     NormMp.x_equal env fl fl' && NormMp.x_equal env fr fr' &&
       Mpv2.equal eqi' eqi in
@@ -316,6 +320,12 @@ and f_eqobs_in fl fr sim eqO =
 
   let defl = Fun.by_xpath nfl env in
   let defr = Fun.by_xpath nfr env in
+  (* Procedures with index parameters are only reached as oracles of
+     an abstract procedure (see [Scall]): they are not supported, the
+     abstract procedure needs a specification. *)
+  if    not (List.is_empty defl.f_sig.fs_iparams)
+     || not (List.is_empty defr.f_sig.fs_iparams) then
+    raise EqObsInError;
   (* TODO check that inv contain only global *)
   let sim, eqi =
     try

@@ -141,6 +141,10 @@ let t_failure_event_r (at_pos, cntr, ash, q, f_event, pred_specs, inv) tc =
   let fv         = PV.union (PV.union fve fvc) fvi in
   let os         = callable_oracles_stmt env fv (stmt s_tl) in
 
+  (* The oracle subgoals name the oracles without indices. *)
+  if EcPath.Sx.exists (EcLowPhlGoal.has_iparams env) os then
+    tc_error !!tc "fel: does not handle procedures with index parameters";
+
   (* check that bad event, cntr and inv are only modified in oracles *)
   let written_except_os = s_write ~except:os env (stmt s_tl) in
 
@@ -288,6 +292,8 @@ let process_fel at_pos (infos : fel_info) tc =
   let process_pred (f,pre) =
     let env  = LDecl.toenv hyps in
     let f    = EcTyping.trans_gamepath env f in
+    if EcLowPhlGoal.has_iparams env f then
+      tc_error !!tc "fel: does not handle procedures with index parameters";
     let penv = fst (LDecl.hoareF m (EcAst.xfun f) hyps) in
       (f, {m;inv=TTC.pf_process_form !!tc penv tbool pre})
   in

@@ -571,6 +571,9 @@ module LDecl : sig
 
   val clear : ?leniant:bool -> EcIdent.Sid.t -> hyps -> hyps
 
+  val fresh_idxvars : hyps -> symbol list -> EcIdent.t list
+  val add_idxvars   : EcIdent.t list -> hyps -> hyps
+
   val push_all        : memenv list -> hyps -> hyps
   val push_active_all : memenv list -> hyps -> hyps
   val push_active_ss  : memenv -> hyps -> hyps

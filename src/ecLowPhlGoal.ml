@@ -807,6 +807,35 @@ let abstract_info2 env fl' fr' =
     ((topl, fl, oil, sigl), (topr, fr, oir, sigr))
 
 (* -------------------------------------------------------------------- *)
+(* [abstract_info] for an instance of an abstract procedure: the
+   signature is instantiated at the indices of the instance. *)
+let abstract_info_xf env (xf : EcAst.xfun) =
+  let (top, f, oi, _) = abstract_info env xf.xf_path in
+  let sig_ = (EcEnv.Fun.by_xfun { xf with xf_path = f } env).f_sig in
+  (top, f, oi, sig_)
+
+(* Both sides must be the same abstract procedure at the same indices:
+   the indices of the calls to the oracles depend on them. *)
+let abstract_info2_xf env (fl : EcAst.xfun) (fr : EcAst.xfun) =
+  let (topl, nfl, oil, _), (topr, nfr, oir, _) =
+    abstract_info2 env fl.xf_path fr.xf_path in
+  if not (EcAst.xf_idx_equal fl fr) then begin
+    let ppe = EcPrinting.PPEnv.ofenv env in
+    EcCoreGoal.tacuerror
+      "the abstract procedures %a and %a should have the same indices"
+      (EcPrinting.pp_xfun ppe) fl (EcPrinting.pp_xfun ppe) fr
+  end;
+  let sig_of xf nf = (EcEnv.Fun.by_xfun { xf with xf_path = nf } env).f_sig in
+  ((topl, nfl, oil, sig_of fl nfl), (topr, nfr, oir, sig_of fr nfr))
+
+(* The number of index parameters of a procedure. *)
+let fun_nb_iparams env (f : EcPath.xpath) =
+  List.length (EcEnv.Fun.by_xpath f env).f_sig.fs_iparams
+
+let has_iparams env (f : EcPath.xpath) =
+  fun_nb_iparams env f > 0
+
+(* -------------------------------------------------------------------- *)
 type code_txenv = proofenv * LDecl.hyps
 
 type 'a code_tx =

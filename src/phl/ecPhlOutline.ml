@@ -35,6 +35,12 @@ let t_outline side cpr variant tc =
     | `Right -> goal.es_sr
   in
 
+  (* The outlined call would name the procedure without indices. *)
+  begin match variant with
+  | OV_Proc (_, f) when EcLowPhlGoal.has_iparams env f ->
+      tc_error !!tc "outline: does not handle procedures with index parameters"
+  | _ -> () end;
+
   let doit env si =
     match variant with
     | OV_Proc (mode, f) -> (unify_func env mode f (stmt si)).s_node
