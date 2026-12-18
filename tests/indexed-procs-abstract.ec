@@ -345,3 +345,31 @@ proc.
 expect fail "outline: does not handle procedures with index parameters"
 outline {1} 1 N.f.
 abort.
+
+(* -------------------------------------------------------------------- *)
+(* In a section, the fresh index variables of the oracle subgoals do
+   not hide the declared indices, even those the lemma does not
+   mention: here the oracle is called at [n0], and [n] is the declared
+   index. *)
+section.
+declare index {n}.
+
+lemma A_inv_decl {k} (A <: AT {-O}) :
+  hoare [A(O).a[:k] : 0 <= O.c ==> 0 <= O.c].
+proof.
+proc (0 <= O.c) => //; last by proc; auto => /#.
+fail by conseq (o_inv[:n]).
+by conseq (o_inv[:n0]).
+qed.
+end section.
+
+(* -------------------------------------------------------------------- *)
+(* The rejected oracle is named as in the goal ([Cnt.o]), not as the
+   parameter of the module type of the adversary ([O.o]). *)
+lemma A_upto_Cnt {n} (A <: AT {-O, -Cnt}) :
+  equiv [A(Cnt).a[:n] ~ A(O).a[:n] :
+    ={t, glob A} /\ Cnt.c{1} = O.c{2} ==> 0 < O.c{2} \/ ={res}].
+proof.
+expect fail "the oracle Cnt.o has index parameters: the losslessness of an abstract procedure calling it is not supported (it would quantify over the indices of the oracle under an implication)"
+proc (0 < O.c) (Cnt.c{1} = O.c{2}) (true).
+abort.
