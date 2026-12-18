@@ -228,6 +228,71 @@ losslessness of the abstract procedure as an assumption (``@[ll]``)
 are available.
 
 ------------------------------------------------------------------------
+The ``sim`` tactic
+------------------------------------------------------------------------
+
+``sim`` relates instances of procedures: a call ``f[:e₁] ~ g[:e₂]`` is
+analysed on the bodies of ``f`` and ``g`` instantiated at ``e₁`` and at
+``e₂``, independently on each side. The two instances may differ when
+the analysis succeeds on the instantiated bodies (``M.incr[:n] ~
+M.incr[:m]`` for a body that does not use its index), but ``M.size[:3]
+~ M.size[:5]``, whose bodies return ``3`` and ``5``, is not related.
+Equal indices may be written differently (``n + 1`` and ``1 + n``).
+
+An abstract procedure is related to itself at the same indices. Its
+oracles, which it may call at any index, are analysed for fresh index
+variables, the same ones on both sides.
+
+A specification given to ``sim`` names a procedure with indices
+(``M.f[:n]``), for this instance only, or without indices, for all its
+instances. In both cases the subgoal is the needed instance; for an
+oracle of an abstract procedure, it is stated for a fresh index
+variable, added to the index variables of the subgoal, as for ``proc``.
+
+.. ecproof::
+   :title: sim with an indexed oracle
+
+   require import AllCore IArray.
+
+   module type OT = {
+     proc o {n} (t : int array<:n>) : int array<:n>
+   }.
+
+   module type AT (O : OT) = {
+     proc a {k} (t : int array<:k>) : bool
+   }.
+
+   module O : OT = {
+     var c : int
+
+     proc o {n} (t : int array<:n>) : int array<:n> = {
+       c <- c + n;
+       return t;
+     }
+   }.
+
+   module O' : OT = {
+     var c : int
+
+     proc o {n} (t : int array<:n>) : int array<:n> = {
+       c <- n + c;
+       return t;
+     }
+   }.
+
+   lemma A_sim {k} (A <: AT {-O}) :
+     equiv [A(O).a[:k] ~ A(O).a[:k] : ={t, glob A, O.c} ==> ={res, O.c}].
+   proof. sim. qed.
+
+   lemma A_sim' {k} (A <: AT {-O, -O'}) :
+     equiv [A(O).a[:k] ~ A(O').a[:k] :
+       ={t, glob A} /\ O.c{1} = O'.c{2} ==> ={res} /\ O.c{1} = O'.c{2}].
+   proof.
+     (*$*) sim (O.o ~ O'.o : O.c{1} = O'.c{2}).
+     by proc; auto => /#.
+   qed.
+
+------------------------------------------------------------------------
 Sections
 ------------------------------------------------------------------------
 
@@ -332,8 +397,11 @@ is generalised at the end of the section.
 Limitations
 ------------------------------------------------------------------------
 
-- The tactics ``sim``, ``eager``, ``fel`` and ``outline`` do not handle
+- The tactics ``eager``, ``fel`` and ``outline`` do not handle
   procedures with index parameters.
+- ``sim`` compares the instantiated bodies syntactically: two instances
+  at different indices are only related when their bodies are, and an
+  abstract procedure only to itself at the same indices.
 - The losslessness of an abstract procedure cannot be derived when one
   of its oracles has index parameters (see above).
 - An equivalence between two instances of an abstract procedure is

@@ -819,7 +819,7 @@ type conseq_ppterm = (conseq_contra * (conseq_info) option) gppterm
 (* -------------------------------------------------------------------- *)
 type psim_info = {
   psim_pos  : pcodegap1 pair option;
-  psim_hint : (pgamepath option pair * pformula) list * pformula option;
+  psim_hint : (pgamexfun option pair * pformula) list * pformula option;
   psim_eqs  : pformula option
 }
 

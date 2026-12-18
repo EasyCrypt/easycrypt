@@ -17,9 +17,17 @@ open EcLowPhlGoal
 module TTC = EcProofTyping
 
 (* -------------------------------------------------------------------- *)
+(* A procedure named in a user specification: [sp_idx = None] when no
+   index is given, the specification is then about all the instances
+   of the procedure. *)
+type sim_proc = {
+  sp_path : xpath;
+  sp_idx  : tindex list option;
+}
+
 type sim_info = {
   sim_pos  : codegap1 pair option;
-  sim_hint : (xpath option * xpath option * EcPV.Mpv2.t) list * ts_inv option;
+  sim_hint : (sim_proc option * sim_proc option * EcPV.Mpv2.t) list * ts_inv option;
   sim_eqs  : EcPV.Mpv2.t option;
 }
 
@@ -52,67 +60,124 @@ let extend_body fsig body =
     (arg, s_seq (stmt i) body)
 
 (* -------------------------------------------------------------------- *)
+(* Procedure specifications are about instances of procedures: a pair
+   of procedures with their indices ([xfun]).
+
+   An abstract procedure may call its oracles at any index: the oracles
+   are analysed at fresh index variables, shared by the two sides
+   ([sim_oidx], one list per pair of oracles, created once).  The
+   specifications needed by the analysis of an oracle can mention them:
+   the corresponding subgoals are stated in the hypotheses extended with
+   these variables, i.e. for all indices ([ns_ids]). *)
+type needed_spec = {
+  ns_ids : EcIdent.t list;  (* fresh index variables of the subgoal *)
+  ns_fl  : xfun;
+  ns_fr  : xfun;
+  ns_eq  : Mpv2.t;
+}
+
 (* Invariant ifvl,ifvr = PV.fv env ml inv, PV.fv env mr inv *)
 type sim = {
   sim_env      : env;
+  sim_hyps     : LDecl.hyps;
   sim_inv      : ts_inv;
   sim_ifvl     : PV.t;
   sim_ifvr     : PV.t;
-  default_spec : EcPath.xpath -> EcPath.xpath -> Mpv2.t -> Mpv2.t;
-  needed_spec  : (EcPath.xpath * EcPath.xpath * Mpv2.t) list;
+  sim_spec     : (sim_proc option * sim_proc option * Mpv2.t) list;
+  sim_oidx     : (xpath * xpath * EcIdent.t list) list ref;
+  needed_spec  : needed_spec list;
 }
 
-let init_sim env spec inv =
+let init_sim hyps spec inv =
+  let env = LDecl.toenv hyps in
+  { sim_env  = env;
+    sim_hyps = hyps;
+    sim_inv  = inv;
+    sim_ifvl = PV.fv env inv.ml inv.inv;
+    sim_ifvr = PV.fv env inv.mr inv.inv;
+    sim_spec = spec;
+    sim_oidx = ref [];
+    needed_spec  = [];
+  }
 
-  let default_spec fl fr eqo =
-    let check_eq eqo' = Mpv2.subset eqo eqo' in
-    let test1 (ofl',ofr', eqo') =
-      match ofl', ofr' with
-      | Some fl', Some fr' ->
-        NormMp.x_equal env fl fl' && NormMp.x_equal env fr fr' && check_eq eqo'
-      | _, _ -> false in
-    let test2 (ofl',ofr', eqo') =
-      match ofl', ofr' with
-      | Some fl', None -> NormMp.x_equal env fl fl' && check_eq eqo'
-      | None, Some fr' -> NormMp.x_equal env fr fr' && check_eq eqo'
-      | _, _ -> false in
-    let test3 (ofl',ofr', eqo') =
-      match ofl', ofr' with
-      | None, None -> check_eq eqo'
-      | _, _ -> false in
-    let get test () =
-      List.opick
-        (fun (_,_,eqo' as t) -> if test t then Some eqo' else None) spec in
+(* All the fresh index variables created by the analysis. *)
+let sim_all_ids sim =
+  List.flatten (List.map (fun (_, _, ids) -> ids) !(sim.sim_oidx))
+
+(* The fresh index variables at which the oracles [o_l] and [o_r] of an
+   abstract procedure are analysed.  The two oracles of a pair are
+   called at the same indices. *)
+let oracle_ids sim (o_l : xpath) (o_r : xpath) =
+  let env = sim.sim_env in
+  let ipl = (Fun.by_xpath o_l env).f_sig.fs_iparams in
+  let ipr = (Fun.by_xpath o_r env).f_sig.fs_iparams in
+  if List.compare_lengths ipl ipr <> 0 then raise EqObsInError;
+  if List.is_empty ipl then [] else
+  let test (o_l', o_r', _) = EcPath.x_equal o_l o_l' && EcPath.x_equal o_r o_r' in
+  match List.find_opt test !(sim.sim_oidx) with
+  | Some (_, _, ids) -> ids
+  | None ->
+    let hyps = LDecl.add_idxvars (sim_all_ids sim) sim.sim_hyps in
+    let ids  = LDecl.fresh_idxvars hyps (List.map EcIdent.name ipl) in
+    sim.sim_oidx := !(sim.sim_oidx) @ [(o_l, o_r, ids)];
+    ids
+
+(* Does the procedure of a user specification name the instance [xf]? *)
+let match_proc env (sp : sim_proc) (xf : xfun) =
+  NormMp.x_equal env sp.sp_path xf.xf_path &&
+    match sp.sp_idx with
+    | None     -> true
+    | Some idx -> EcAst.xf_idx_equal { xf with xf_idx = idx } xf
+
+(* The specification of the instances [fl ~ fr] (with post-condition
+   [eqo]) given by the user: it becomes a subgoal, for these
+   instances. *)
+let default_spec sim (fl : xfun) (fr : xfun) eqo =
+  let env = sim.sim_env in
+  let check_eq eqo' = Mpv2.subset eqo eqo' in
+  let test1 (ofl', ofr', eqo') =
+    match ofl', ofr' with
+    | Some fl', Some fr' ->
+      match_proc env fl' fl && match_proc env fr' fr && check_eq eqo'
+    | _, _ -> false in
+  let test2 (ofl', ofr', eqo') =
+    match ofl', ofr' with
+    | Some fl', None -> match_proc env fl' fl && check_eq eqo'
+    | None, Some fr' -> match_proc env fr' fr && check_eq eqo'
+    | _, _ -> false in
+  let test3 (ofl', ofr', eqo') =
+    match ofl', ofr' with
+    | None, None -> check_eq eqo'
+    | _, _ -> false in
+  let get test () =
+    List.opick
+      (fun (_,_,eqo' as t) -> if test t then Some eqo' else None) sim.sim_spec in
+  let eqi =
     match List.fpick [get test1; get test2; get test3] with
     | None ->
       let ppe = EcPrinting.PPEnv.ofenv env in
       EcEnv.notify env `Warning
         "warning default specification for %a %a not given"
-        (EcPrinting.pp_funname ppe) fl (EcPrinting.pp_funname ppe) fr;
+        (EcPrinting.pp_xfun ppe) fl (EcPrinting.pp_xfun ppe) fr;
       raise EqObsInError
     | Some eq -> eq in
 
-  { sim_env  = env;
-    sim_inv  = inv;
-    sim_ifvl = PV.fv env inv.ml inv.inv;
-    sim_ifvr = PV.fv env inv.mr inv.inv;
-    default_spec = default_spec;
-    needed_spec  = [];
-  }
+  (* The fresh index variables the instances depend on. *)
+  let ids =
+    let fv =
+      List.fold_left (fun fv ti -> EcIdent.fv_union fv (tindex_fv ti))
+        EcIdent.Mid.empty (fl.xf_idx @ fr.xf_idx) in
+    List.filter (fun x -> EcIdent.Mid.mem x fv) (sim_all_ids sim) in
 
-let default_spec sim fl fr eqo =
-  let env = sim.sim_env in
-  (* The specifications are judgments on procedures named by their
-     paths: procedures with index parameters are not supported. *)
-  if EcLowPhlGoal.has_iparams env fl || EcLowPhlGoal.has_iparams env fr then
-    raise EqObsInError;
-  let eqi = sim.default_spec fl fr eqo in
-  let test (fl', fr', eqi') =
-    NormMp.x_equal env fl fl' && NormMp.x_equal env fr fr' &&
-      Mpv2.equal eqi' eqi in
+  let test ns =
+       EcReduction.EqTest.for_xf env ~norm:true fl ns.ns_fl
+    && EcReduction.EqTest.for_xf env ~norm:true fr ns.ns_fr
+    && Mpv2.equal ns.ns_eq eqi in
   let sim =
     if List.exists test sim.needed_spec then sim
-    else { sim with needed_spec = (fl,fr,eqi)::sim.needed_spec } in
+    else
+      let ns = { ns_ids = ids; ns_fl = fl; ns_fr = fr; ns_eq = eqi; } in
+      { sim with needed_spec = ns :: sim.needed_spec } in
   sim, eqi
 
 let add_eqs sim local eqs e1 e2 = Mpv2.add_eqs_loc sim.sim_env local eqs e1 e2
@@ -238,14 +303,10 @@ and i_eqobs_in il ir sim local (eqo:Mpv2.t) =
     sim, add_eqs sim local (remove sim lvl lvr eqo) el er
 
   | Scall(lvl,fl,argsl), Scall(lvr,fr,argsr) ->
-    (* The specifications of procedures are keyed by their names:
-       instantiated procedures are not supported. *)
-    if not (List.is_empty fl.xf_idx && List.is_empty fr.xf_idx) then
-      raise EqObsInError;
-    let fl, fr = fl.xf_path, fr.xf_path in
+    (* The callees are analysed at the indices of the call. *)
     let eqo = oremove sim lvl lvr eqo in
     let env = sim.sim_env in
-    let modl, modr = f_write env fl, f_write env fr in
+    let modl, modr = f_write env fl.xf_path, f_write env fr.xf_path in
     let eqnm = Mpv2.split_nmod env modl modr eqo in
     let outf = Mpv2.split_mod  env modl modr eqo in
     Mpv2.check_glob outf;
@@ -285,8 +346,10 @@ and i_eqobs_in il ir sim local (eqo:Mpv2.t) =
   | Smatch(el,bsl), Smatch(er, bsr) ->
     let env = sim.sim_env in
     let typl, _, tyinstl = oget (EcEnv.Ty.get_top_decl el.e_ty env) in
-    let typr, _, tyinstr = oget (EcEnv.Ty.get_top_decl el.e_ty env) in
+    let typr, _, tyinstr = oget (EcEnv.Ty.get_top_decl er.e_ty env) in
+    (* The indices of the types are not in [tyinstl], [tyinstr]. *)
     let test =
+      EcReduction.EqTest.for_type env el.e_ty er.e_ty &&
       EcPath.p_equal typl typr &&
         List.for_all2 (EcReduction.EqTest.for_type env) tyinstl tyinstr in
     if not test then raise EqObsInError;
@@ -310,40 +373,55 @@ and s_eqobs_in sl sr sim local eqo =
   s_eqobs_in_rev (List.rev sl.s_node) (List.rev sr.s_node) sim local eqo
 
 (* -------------------------------------------------------------------- *)
-and f_eqobs_in fl fr sim eqO =
+(* [f_eqobs_in fl fr sim eqO] analyses the instances [fl] and [fr]: the
+   bodies are instantiated at their indices, independently on each side.
+   It returns the set [eqi] of equalities such that
+   [equiv [fl ~ fr : ={arg} /\ eqi /\ inv ==> ={res} /\ eqO /\ inv]],
+   given the specifications [needed_spec]. *)
+and f_eqobs_in (fl : xfun) (fr : xfun) sim eqO =
   let env = sim.sim_env in
-  let nfl  = NormMp.norm_xfun env fl in
-  let nfr  = NormMp.norm_xfun env fr in
-  let modl, modr = f_write env fl, f_write env fr in
+  (* The indices are put in normal form: equal indices give the same
+     expressions in the instantiated bodies ([n + 1] and [1 + n]). *)
+  let norm xf = { xf with xf_idx = List.map tindex_normalize xf.xf_idx } in
+  let nfl  = NormMp.norm_xf env fl in
+  let nfr  = NormMp.norm_xf env fr in
+  let modl, modr = f_write env fl.xf_path, f_write env fr.xf_path in
   let eqnm = Mpv2.split_nmod env modl modr eqO in
   let outf = Mpv2.split_mod  env modl modr eqO in
 
-  let defl = Fun.by_xpath nfl env in
-  let defr = Fun.by_xpath nfr env in
-  (* Procedures with index parameters are only reached as oracles of
-     an abstract procedure (see [Scall]): they are not supported, the
-     abstract procedure needs a specification. *)
-  if    not (List.is_empty defl.f_sig.fs_iparams)
-     || not (List.is_empty defr.f_sig.fs_iparams) then
-    raise EqObsInError;
   (* TODO check that inv contain only global *)
   let sim, eqi =
     try
+      let defl =
+        try Fun.by_xfun (norm nfl) env with LookupFailure _ -> raise EqObsInError in
+      let defr =
+        try Fun.by_xfun (norm nfr) env with LookupFailure _ -> raise EqObsInError in
       match defl.f_def, defr.f_def with
       | FBabs oil, FBabs oir ->
+        (* The same abstract procedure, at the same indices. *)
         let (topl,_,_,_), (topr,_,_,_) =
-          try EcLowPhlGoal.abstract_info2 env fl fr
+          try EcLowPhlGoal.abstract_info2_xf env fl fr
           with TcError _ -> raise EqObsInError in
 
-        let top = EcPath.m_functor nfl.EcPath.x_top in
+        let top = EcPath.m_functor nfl.xf_path.EcPath.x_top in
         let sim, eqi =
-          (* Try to infer the good invariant for oracle *)
+          (* Try to infer the good invariant for oracle.  The oracles
+             can be called at any index: they are analysed at fresh
+             index variables (the same ones on both sides), so that the
+             result holds for all indices.  It does not depend on these
+             variables: it only mentions global variables, whose types
+             cannot mention an index. *)
+          let oracles =
+            List.map2 (fun o_l o_r ->
+                let idx = List.map (fun x -> TIVar x) (oracle_ids sim o_l o_r) in
+                (EcAst.xfun ~idx o_l, EcAst.xfun ~idx o_r))
+              (OI.allowed oil) (OI.allowed oir) in
           let eqo = Mpv2.remove_glob top outf in
           let rec aux eqo =
             let sim, eqi =
-              List.fold_left2
-                (fun (sim,eqo) o_l o_r -> f_eqobs_in o_l o_r sim eqo)
-                (sim,eqo) (OI.allowed oil) (OI.allowed oir) in
+              List.fold_left
+                (fun (sim,eqo) (o_l, o_r) -> f_eqobs_in o_l o_r sim eqo)
+                (sim,eqo) oracles in
             if Mpv2.subset eqi eqo then sim, eqo
             else aux (Mpv2.union eqi eqo) in
           aux eqo in
@@ -385,10 +463,12 @@ and f_eqobs_in fl fr sim eqO =
   sim, Mpv2.union eqnm eqi
 
 (* -------------------------------------------------------------------- *)
-let mk_inv_spec2 env inv (fl, fr, eqi, eqo) =
+let mk_inv_spec2 env inv ((fl : xfun), (fr : xfun), eqi, eqo) =
   let ml, mr = inv.ml, inv.mr in
-  let defl = Fun.by_xpath fl env in
-  let defr = Fun.by_xpath fr env in
+  let defl =
+    try Fun.by_xfun fl env with LookupFailure _ -> raise EqObsInError in
+  let defr =
+    try Fun.by_xfun fr env with LookupFailure _ -> raise EqObsInError in
   let sigl, sigr = defl.f_sig, defr.f_sig in
   let testty =
     EcReduction.EqTest.for_type env sigl.fs_arg sigr.fs_arg
@@ -401,16 +481,22 @@ let mk_inv_spec2 env inv (fl, fr, eqi, eqo) =
   let eq_res = ts_inv_eqres sigl.fs_ret ml sigr.fs_ret mr in
   let pre = map_ts_inv2 f_and eq_params (Mpv2.to_form_ts_inv eqi inv) in
   let post = map_ts_inv2 f_and eq_res (Mpv2.to_form_ts_inv eqo inv) in
-  f_equivF pre (EcAst.xfun fl) (EcAst.xfun fr) post
+  f_equivF pre fl fr post
 
 (* -------------------------------------------------------------------- *)
-let mk_inv_spec env inv (fl, fr, eqg) =
-  mk_inv_spec2 env inv (fl, fr, eqg, eqg)
+(* The subgoals of the needed specifications, in the hypotheses extended
+   with their fresh index variables. *)
+let needed_subgoals hyps inv sim =
+  let env = LDecl.toenv hyps in
+  List.map (fun ns ->
+      (LDecl.add_idxvars ns.ns_ids hyps,
+       mk_inv_spec2 env inv (ns.ns_fl, ns.ns_fr, ns.ns_eq, ns.ns_eq)))
+    sim.needed_spec
 
 (* -------------------------------------------------------------------- *)
 let t_eqobs_inS_r sim eqo tc =
   let env, hyps, _ = FApi.tc1_eflat tc in
-  let sim = { sim with sim_env = env } in
+  let sim = { sim with sim_env = env; sim_hyps = hyps; } in
   let es = tc1_as_equivS tc in
   let sl, sr, sim, eqi =
     try s_eqobs_in es.es_sl es.es_sr sim Mpv2.empty_local eqo
@@ -424,10 +510,12 @@ let t_eqobs_inS_r sim eqo tc =
   if not (EcReduction.ts_inv_alpha_eq hyps post (es_po es)) then
     tc_error !!tc "cannot apply sim";
 
-  let sg = List.map (mk_inv_spec env inv) sim.needed_spec in
-  let concl = f_equivS (snd es.es_ml) (snd es.es_mr) (es_pr es) sl sr pre in 
+  let sg =
+    try needed_subgoals hyps inv sim
+    with EqObsInError -> tc_error !!tc "cannot apply sim" in
+  let concl = f_equivS (snd es.es_ml) (snd es.es_mr) (es_pr es) sl sr pre in
 
-  FApi.xmutate1 tc `EqobsIn (sg @ [concl])
+  FApi.xmutate1_hyps tc `EqobsIn (sg @ [hyps, concl])
 
 (* -------------------------------------------------------------------- *)
 let t_eqobs_inS = FApi.t_low2 "eqobs-in" t_eqobs_inS_r
@@ -435,21 +523,19 @@ let t_eqobs_inS = FApi.t_low2 "eqobs-in" t_eqobs_inS_r
 (* -------------------------------------------------------------------- *)
 let t_eqobs_inF_r sim eqo tc =
   let env, hyps, concl = FApi.tc1_eflat tc in
-  let sim = { sim with sim_env = env } in
+  let sim = { sim with sim_env = env; sim_hyps = hyps; } in
   let ef = tc1_as_equivF tc in
-  let sim, eqi =
+  let sg, concl' =
     try
-      (* Specifications are keyed by procedure names: see [Scall]. *)
-      if not (List.is_empty ef.ef_fl.xf_idx && List.is_empty ef.ef_fr.xf_idx) then
-        tc_error !!tc "sim: procedures with index parameters are not supported";
-      f_eqobs_in ef.ef_fl.xf_path ef.ef_fr.xf_path sim eqo
+      let sim, eqi = f_eqobs_in ef.ef_fl ef.ef_fr sim eqo in
+      let inv = sim.sim_inv in
+      let sg = needed_subgoals hyps inv sim in
+      let concl' = mk_inv_spec2 env inv (ef.ef_fl, ef.ef_fr, eqi, eqo) in
+      sg, concl'
     with EqObsInError -> tc_error !!tc "cannot apply sim ..." in
-  let inv = sim.sim_inv in
-  let sg = List.map (mk_inv_spec env inv) sim.needed_spec in
-  let concl' = mk_inv_spec2 env inv (ef.ef_fl.xf_path, ef.ef_fr.xf_path, eqi, eqo) in
   if not (EcReduction.is_alpha_eq hyps concl concl') then
     tc_error !!tc "cannot apply sim for fun";
-  FApi.xmutate1 tc `EqobsIn sg
+  FApi.xmutate1_hyps tc `EqobsIn sg
 
 (* -------------------------------------------------------------------- *)
 let t_eqobs_inF = FApi.t_low2 "eqobs-in" t_eqobs_inF_r
@@ -471,7 +557,18 @@ let process_hint ml mr (pe : proofenv) (hyps : LDecl.hyps) (feqs, inv : _ * _) =
   let ienv = LDecl.push_active_ts (EcMemory.abstract ml) (EcMemory.abstract mr) hyps in
   let doinv pf = {ml;mr;inv=TTC.pf_process_form pe ienv tbool pf} in 
   let doeq pf = process_eqs pe env (doinv pf) in
-  let dof g = omap (EcTyping.trans_gamepath env) g in
+  (* A procedure without index is about all its instances. *)
+  let dof g =
+    g |> omap (fun ((gp, ix) : pgamexfun) ->
+      match ix with
+      | None -> { sp_path = EcTyping.trans_gamepath env gp; sp_idx = None; }
+      | Some _ ->
+        let ue = TTC.unienv_of_hyps hyps in
+        let xf = EcTyping.trans_gamexfun env ue (gp, ix) in
+        if not (EcUnify.UniEnv.closed ue) then
+          tc_error pe "cannot infer all the indices of the procedure";
+        let xf = EcCoreSubst.Fsubst.xf_subst (EcUnify.UniEnv.close_subst ue) xf in
+        { sp_path = xf.xf_path; sp_idx = Some xf.xf_idx; }) in
   let geqs =
     List.map
       (fun ((f1, f2), geq) -> dof f1, dof f2, doeq geq)
@@ -480,13 +577,21 @@ let process_hint ml mr (pe : proofenv) (hyps : LDecl.hyps) (feqs, inv : _ * _) =
   geqs, ginv
 
 (* -------------------------------------------------------------------- *)
+(* The index variables of the goal: they have the same value on both
+   sides. *)
+let is_idxvar hyps x =
+  List.exists (EcIdent.id_equal x)
+    (  (LDecl.tohyps hyps).h_tvar.idxvars
+     @ declared_indices (LDecl.toenv hyps))
+
+(* -------------------------------------------------------------------- *)
 let pre_eqobs (cm : crushmode) (tc : tcenv1) =
   let dt, ts = EcHiGoal.process_crushmode cm in
   EcPhlConseq.t_conseqauto ~delta:dt ?tsolve:ts tc
 
 (* -------------------------------------------------------------------- *)
 let t_eqobs_inS_ (info : sim_info) (tc : tcenv1) =
-  let env, _, _ = FApi.tc1_eflat tc in
+  let env, hyps, _ = FApi.tc1_eflat tc in
   let es = tc1_as_equivS tc in
   let spec, inv = info.sim_hint in
 
@@ -498,10 +603,10 @@ let t_eqobs_inS_ (info : sim_info) (tc : tcenv1) =
 
   let eqo =
     match info.sim_eqs with Some eqo -> eqo | None ->
-      try  Mpv2.needed_eq env (es_po es)
+      try  Mpv2.needed_eq ~rigid:(is_idxvar hyps) env (es_po es)
       with _ -> tc_error !!tc "cannot infer the set of equalities" in
   
-  let sim = init_sim env spec inv in
+  let sim = init_sim hyps spec inv in
   let post = Mpv2.to_form_ts_inv eqo inv in
 
   let t_main tc =
@@ -559,7 +664,7 @@ let process_eqobs_inS (cm : crushmode option) (info : psim_info) (tc : tcenv1) =
 let t_eqobs_inF_ (info : sim_info) (tc : tcenv1) =
   assert (Option.is_none info.sim_pos);  
 
-  let env, _, _ = FApi.tc1_eflat tc in
+  let env, hyps, _ = FApi.tc1_eflat tc in
   let ef = tc1_as_equivF tc in
   let fl = ef.ef_fl and fr = ef.ef_fr in
 
@@ -567,7 +672,7 @@ let t_eqobs_inF_ (info : sim_info) (tc : tcenv1) =
 
   let eqo =
     match info.sim_eqs with Some eqo -> eqo | None ->
-      try Mpv2.needed_eq env (ef_po ef)
+      try Mpv2.needed_eq ~rigid:(is_idxvar hyps) env (ef_po ef)
       with _ -> tc_error !!tc "cannot infer the set of equalities" in
 
   let eqo = Mpv2.remove env pv_res pv_res eqo in
@@ -578,15 +683,12 @@ let t_eqobs_inF_ (info : sim_info) (tc : tcenv1) =
     {ml;mr;inv=f_true}
   in
 
-  let sim = init_sim env spec inv in
-  let _, eqi =
+  let sim = init_sim hyps spec inv in
+  let ef' =
     try
-      (* Specifications are keyed by procedure names: see [Scall]. *)
-      if not (List.is_empty fl.xf_idx && List.is_empty fr.xf_idx) then
-        tc_error !!tc "sim: procedures with index parameters are not supported";
-      f_eqobs_in fl.xf_path fr.xf_path sim eqo
+      let _, eqi = f_eqobs_in fl fr sim eqo in
+      destr_equivF (mk_inv_spec2 env inv (fl, fr, eqi, eqo))
     with EqObsInError -> tc_error !!tc "not able to process" in
-  let ef' = destr_equivF (mk_inv_spec2 env inv (fl.xf_path, fr.xf_path, eqi, eqo)) in
 
   (EcPhlConseq.t_equivF_conseq (ef_pr ef') (ef_po ef') @+ [
     t_trivial;

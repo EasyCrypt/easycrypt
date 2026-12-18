@@ -193,6 +193,19 @@ lemma game_pr {k} (A <: Adv) (t0 : int array<:k>) &m :
   = Pr[Game(Bwd, A).main[:k](t0) @ &m : res].
 proof. by byequiv => //; proc; call (adv_eq A). qed.
 
+(* [sim] also analyses the oracles at a fresh index.  It cannot relate
+   [Fwd.copy] and [Bwd.copy] by itself: they are given a specification,
+   which, without index, is about all their instances.  It becomes a
+   subgoal for a fresh index [n]. *)
+lemma game_eq {k} (A <: Adv) :
+  equiv [Game(Fwd, A).main[:k] ~ Game(Bwd, A).main[:k] :
+    ={t, glob A} ==> ={res, glob A}].
+proof.
+proc.
+sim (Fwd.copy ~ Bwd.copy : true).
+by conseq (copy_eq[:n]).
+qed.
+
 (* [call] with an invariant: the oracle subgoal is again stated for a
    fresh index. *)
 module Count (O : Copier) = {
@@ -231,8 +244,8 @@ qed.
    from that of the oracle when the oracle has index parameters: the
    hypothesis on the adversary would quantify over the indices of the
    oracle under an implication.  Such goals are rejected.  The tactics
-   [sim], [eager], [fel] and [outline] do not handle procedures with
-   index parameters either. *)
+   [eager], [fel] and [outline] do not handle procedures with index
+   parameters either. *)
 
 (* -------------------------------------------------------------------- *)
 (* Sections.  Inside a section, [declare index {n}] declares an index

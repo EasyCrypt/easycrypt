@@ -198,8 +198,6 @@ lemma E4 &m : Pr[M.size() @ &m : true] = 1%r.
 expect fail "unbound index variable: `n'"
 lemma E5 : forall (n : int), hoare [M.size[:n] : true ==> res = n].
 
-(* [sim] does not handle procedures with index parameters. *)
+(* [sim] (see indexed-procs-sim.ec) *)
 lemma twice_sim {n} : equiv [M.twice[:n] ~ M.twice[:n] : ={t} ==> ={res}].
-proof.
-fail sim.
-abort.
+proof. sim. qed.
