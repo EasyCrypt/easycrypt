@@ -548,6 +548,26 @@ let mk_inv_spec (_pf : proofenv) env inv fl fr =
 let ensure_none_poe tc poe =
   if not (is_none poe) then tc_error !!tc "exception are not supported"
 
+(* The procedures called by the last instructions of the goal. *)
+let last_calls (side : side option) (tc : tcenv1) =
+  let last (stmt : stmt) =
+    match List.Exceptionless.last stmt.s_node with
+    | Some { i_node = Scall (_, call, _) } -> Some call
+    | _ -> None in
+
+  match (FApi.tc1_goal tc).f_node, side with
+  | FhoareS   hs, None -> omap (fun c -> `Single c) (last hs.hs_s)
+  | FeHoareS  hs, None -> omap (fun c -> `Single c) (last hs.ehs_s)
+  | FbdHoareS hs, None -> omap (fun c -> `Single c) (last hs.bhs_s)
+  | FequivS   es, None ->
+      obind
+        (fun cl -> omap (fun cr -> `Double (cl, cr)) (last es.es_sr))
+        (last es.es_sl)
+  | FequivS   es, Some `Left  -> omap (fun c -> `Single c) (last es.es_sl)
+  | FequivS   es, Some `Right -> omap (fun c -> `Single c) (last es.es_sr)
+  | _, _ -> None
+
+(* -------------------------------------------------------------------- *)
 let process_call (side, info) tc =
   let process_spec_2 tc side pre post =
     let (hyps, concl) = FApi.tc1_flat tc in
@@ -727,6 +747,8 @@ let process_call (side, info) tc =
       | None   -> pt
       | Some _ -> doit (EcProofTerm.apply_pterm_to_hole pt)
     in doit pt in
+
+  oiter (PT.pt_unify_procs pt) (last_calls side tc);
 
   let pt, ax =
     if not (PT.can_concretize pt.PT.ptev_env) then

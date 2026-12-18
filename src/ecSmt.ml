@@ -1112,8 +1112,15 @@ and trans_pr ((genv,lenv) as env) {pr_mem; pr_fun; pr_args; pr_event} =
   let wmem = trans_mem env pr_mem in
   let warg = trans_form_b env pr_args in
 
-  (* Translate the procedure *)
+  (* Translate the procedure.  Its symbol is keyed by its name: the
+     indices it is instantiated at are leading integer arguments, so
+     that two instances stay distinct. *)
   let xp = NormMp.norm_xfun genv.te_env pr_fun.xf_path in
+  let widx =
+    List.map
+      (fun ti -> trans_form_b env (EcCoreFol.f_of_tindex ti))
+      pr_fun.xf_idx in
+  let tyidx = List.map (fun _ -> WTy.ty_int) widx in
   let _, mt = EcEnv.Fun.prF_memenv (EcIdent.create "&dummy") pr_fun genv.te_env in
   let tyr = ty_distr ty_mem in
   let ls =
@@ -1121,14 +1128,14 @@ and trans_pr ((genv,lenv) as env) {pr_mem; pr_fun; pr_args; pr_event} =
       let tya = oget warg.WTerm.t_ty in
       let tyr = Some tyr in
       let pid = preid_xp xp in
-      let ls  = WTerm.create_lsymbol pid [tya; ty_mem] tyr in
+      let ls  = WTerm.create_lsymbol pid (tyidx @ [tya; ty_mem]) tyr in
       genv.te_task <- WTask.add_param_decl genv.te_task ls;
       Hx.add genv.te_xpath xp ls;
       ls
     in Hx.find_opt genv.te_xpath xp |> ofdfl trans
   in
 
-  let d = WTerm.t_app ls [warg; wmem] (Some tyr) in
+  let d = WTerm.t_app ls (widx @ [warg; wmem]) (Some tyr) in
 
   let wev =
     let lenv, wbd = trans_binding genv lenv (pr_event.m, GTmem mt) in

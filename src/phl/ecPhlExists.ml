@@ -598,10 +598,11 @@ let process_ecall_bdhoare
   let contract, _ = PT.process_pterm_args_app contract ctt_args in
   let contract = PT.apply_pterm_to_max_holes hyps contract in
 
+  let call, _ = pf_last_call !!tc concl.bhs_s in
+
+  PT.pt_unify_procs contract (`Single (proj3_2 call));
   assert (PT.can_concretize contract.PT.ptev_env);
   let contract = PT.concretize contract in
-
-  let call, _ = pf_last_call !!tc concl.bhs_s in
 
   check_contract_type
     ~phoare:true ~noexn:false ~loc:(L.loc ctt_path) ~name:(L.unloc ctt_path)
@@ -624,14 +625,15 @@ let process_ecall_hoare
   let contract = PT.process_pterm ptenv (APT.FPNamed (ctt_path, ctt_tvi)) in
   let contract, _ = PT.process_pterm_args_app contract ctt_args in
   let contract = PT.apply_pterm_to_max_holes hyps contract in
-  
-  assert (PT.can_concretize contract.PT.ptev_env);
-  let contract = PT.concretize contract in
 
   let call, _ =
     match dir with
     | `Forward  -> pf_first_call !!tc concl.hs_s
     | `Backward -> pf_last_call !!tc concl.hs_s in
+
+  PT.pt_unify_procs contract (`Single (proj3_2 call));
+  assert (PT.can_concretize contract.PT.ptev_env);
+  let contract = PT.concretize contract in
 
   check_contract_type
     ~noexn:(dir <> `Backward) ~loc:(L.loc ctt_path) ~name:(L.unloc ctt_path)
@@ -657,12 +659,28 @@ let process_ecall_equiv
   let concl = destr_equivS (FApi.tc1_goal tc) in
   let (ml, _), (mr, _) = concl.es_ml, concl.es_mr in
 
+  let calls =
+    match oside with
+    | None ->
+      let call_l, _ = pf_last_call !!tc concl.es_sl in
+      let call_r, _ = pf_last_call !!tc concl.es_sr in
+      `Double (call_l, call_r)
+    | Some side ->
+      let call, _ =
+        pf_last_call !!tc (APT.sideif side concl.es_sl concl.es_sr)
+      in `Single call
+  in
+
   (* Type-check contract (lemma) - apply it fully to find the Hoare/Equiv contract *)
   let cttpt, _ =
     let ptenv = PT.ptenv_of_penv (LDecl.push_active_ts concl.es_ml concl.es_mr hyps) !!tc in
     let contract = PT.process_pterm ptenv (APT.FPNamed (ctt_path, ctt_tvi)) in
     let contract, _ = PT.process_pterm_args_app contract ctt_args in
     let contract = PT.apply_pterm_to_max_holes hyps contract in
+    PT.pt_unify_procs contract
+      (match calls with
+       | `Single c -> `Single (proj3_2 c)
+       | `Double (cl, cr) -> `Double (proj3_2 cl, proj3_2 cr));
     assert (PT.can_concretize contract.PT.ptev_env);
     PT.concretize contract in
 
@@ -687,18 +705,6 @@ let process_ecall_equiv
     List.fold_left2
       (fun s (id, _) pv -> EcSubst.add_flocal s id (inv_of_inv pv))
       EcSubst.empty ids pvs_as_inv in
-
-  let calls =
-    match oside with
-    | None ->
-      let call_l, _ = pf_last_call !!tc concl.es_sl in
-      let call_r, _ = pf_last_call !!tc concl.es_sr in
-      `Double (call_l, call_r)
-    | Some side ->
-      let call, _ =
-        pf_last_call !!tc (APT.sideif side concl.es_sl concl.es_sr)
-      in `Single call
-  in
 
   check_contract_type
     ~phoare:true ~loc:(L.loc ctt_path) ~name:(L.unloc ctt_path)

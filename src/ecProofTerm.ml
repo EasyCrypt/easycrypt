@@ -1040,9 +1040,44 @@ let process_full_pterm_cut ~prcut pe pf =
   fst (process_pterm_args_app pt pf.fp_args)
 
 (* -------------------------------------------------------------------- *)
-let process_full_closed_pterm_cut ~prcut pe pf =
+(* A judgment names its procedure(s) with their indices.  When it comes
+   from a lemma generalised over indices, these are unification
+   variables that nothing else determines: they are the indices of the
+   procedure(s) the judgment is used for. *)
+type procs = [`Single of xfun | `Double of xfun * xfun]
+
+let pt_unify_procs (pt : pt_ev) (procs : procs) =
+  let hyps = pt.ptev_env.pte_hy in
+  let env  = LDecl.toenv hyps in
+  let ue   = pt.ptev_env.pte_ue in
+
+  let unify (xf1 : xfun) (xf2 : xfun) =
+    if List.compare_lengths xf1.xf_idx xf2.xf_idx = 0 then
+      List.iter2
+        (fun i1 i2 ->
+          try  EcUnify.unify_idx env ue i1 i2
+          with EcUnify.UnificationFailure _ -> ())
+        xf1.xf_idx xf2.xf_idx
+  in
+
+  let ax =
+    EcReduction.h_red_opt EcReduction.full_red hyps pt.ptev_ax
+    |> odfl pt.ptev_ax in
+
+  match ax.f_node, procs with
+  | FhoareF   hf, `Single xf -> unify hf.hf_f  xf
+  | FeHoareF  hf, `Single xf -> unify hf.ehf_f xf
+  | FbdHoareF hf, `Single xf -> unify hf.bhf_f xf
+  | FequivF   ef, `Double (xfl, xfr) ->
+      unify ef.ef_fl xfl;
+      unify ef.ef_fr xfr
+  | _, _ -> ()
+
+(* -------------------------------------------------------------------- *)
+let process_full_closed_pterm_cut ?procs ~prcut pe pf =
   let pt = process_pterm_cut ~prcut pe pf.fp_head in
   let pt = fst (process_pterm_args_app pt pf.fp_args) in
+    oiter (pt_unify_procs pt) procs;
     (* FIXME: use core exception? *)
     if not (can_concretize pe) then
       tc_error pe.pte_pe "cannot infer all placeholders";
@@ -1082,10 +1117,10 @@ let tc1_process_full_pterm ?implicits (tc : tcenv1) (ff : ppterm) =
   process_full_pterm ?implicits (ptenv_of_penv ~simpl:(FApi.tc1_simplify_context tc) hyps pe) ff
 
 (* -------------------------------------------------------------------- *)
-let tc1_process_full_closed_pterm_cut ~prcut (tc : tcenv1) (ff : 'a gppterm) =
+let tc1_process_full_closed_pterm_cut ?procs ~prcut (tc : tcenv1) (ff : 'a gppterm) =
   let pe   = FApi.tc1_penv tc in
   let hyps = FApi.tc1_hyps tc in
-  process_full_closed_pterm_cut ~prcut (ptenv_of_penv ~simpl:(FApi.tc1_simplify_context tc) hyps pe) ff
+  process_full_closed_pterm_cut ?procs ~prcut (ptenv_of_penv ~simpl:(FApi.tc1_simplify_context tc) hyps pe) ff
 
 (* -------------------------------------------------------------------- *)
 let tc1_process_full_closed_pterm (tc : tcenv1) (ff : ppterm) =

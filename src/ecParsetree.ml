@@ -281,14 +281,14 @@ and pformula_r =
   | PFglob    of pmsymbol located
   | PFeqveq   of glob_or_var list * (pmsymbol pair) option
   | PFeqf     of pformula list
-  | PFlsless  of pgamepath
+  | PFlsless  of pgamexfun
   | PFscope   of pqsymbol * pformula
-  | PFhoareF   of psymbol option * pformula * pgamepath * phoare_post
-  | PFehoareF  of psymbol option * pformula * pgamepath * pformula
-  | PFequivF   of psymbol option * psymbol option * pformula * (pgamepath * pgamepath) * pformula
-  | PFeagerF   of psymbol option * psymbol option * pformula * (pstmt * pgamepath * pgamepath * pstmt) * pformula
-  | PFprob     of psymbol option * pgamepath * (pformula list) * pmemory * pformula
-  | PFBDhoareF of psymbol option * pformula * pgamepath * pformula * phoarecmp * pformula
+  | PFhoareF   of psymbol option * pformula * pgamexfun * phoare_post
+  | PFehoareF  of psymbol option * pformula * pgamexfun * pformula
+  | PFequivF   of psymbol option * psymbol option * pformula * (pgamexfun * pgamexfun) * pformula
+  | PFeagerF   of psymbol option * psymbol option * pformula * (pstmt * pgamexfun * pgamexfun * pstmt) * pformula
+  | PFprob     of psymbol option * pgamexfun * (pformula list) * pmemory * pformula
+  | PFBDhoareF of psymbol option * pformula * pgamexfun * pformula * phoarecmp * pformula
 
 and pmemtype_el = ([`Single|`Tuple] * (psymbol list)) located * pty
 and pmemtype    = pmemtype_el list
@@ -716,7 +716,7 @@ and pim_block = anchor pair * pim_regexp
 
 (* -------------------------------------------------------------------- *)
 type trans_kind =
-  | TKfun        of pgamepath
+  | TKfun        of pgamexfun
   | TKstmt       of side * pstmt
   | TKparsedStmt of side * pim_block * pstmt
 

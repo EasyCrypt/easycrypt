@@ -1827,9 +1827,20 @@ let trans_gamepath (env : EcEnv.env) gp =
           tyerror gp.pl_loc env (UnknownFunName (modsymb, funsymb));
         EcPath.xpath mpath funsymb
 
-(* A procedure of a judgment, with its index instantiation. *)
-let trans_gamexfun (env : EcEnv.env) gp : EcAst.xfun =
-  EcAst.xfun (trans_gamepath env gp)
+(* A procedure of a judgment, with its index instantiation.  Nothing
+   but the annotation determines the indices: they are mandatory when
+   the procedure has index parameters. *)
+let trans_gamexfun
+  (env : EcEnv.env) (ue : EcUnify.unienv) ((gp, ix) : pgamexfun) : EcAst.xfun
+=
+  let xp    = trans_gamepath env gp in
+  let fsig  = (EcEnv.Fun.by_xpath xp env).f_sig in
+  let qname = (List.map (unloc -| fst) (fst (unloc gp)), unloc (snd (unloc gp))) in
+  if not (List.is_empty fsig.fs_iparams) && is_none ix then
+    tyerror gp.pl_loc env
+      (InvalidIndexAppl (qname, List.length fsig.fs_iparams, 0));
+  let (_, idx) = open_funsig env ue gp.pl_loc qname fsig ix in
+  EcAst.xfun ~idx xp
 
 (* -------------------------------------------------------------------- *)
 let trans_exception (env : EcEnv.env) (name : pqsymbol) =
@@ -3845,7 +3856,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
         if mode <> `Form then
           tyerror f.pl_loc env (NotAnExpression `Pr);
 
-        let fpath = trans_gamexfun env gp in
+        let fpath = trans_gamexfun env ue gp in
         let fun_  = EcEnv.Fun.by_xfun fpath env in
         let args,_ =
           transcall (fun f -> let f = transf env f in f, f.f_ty)
@@ -3861,7 +3872,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
     | PFhoareF (m, pre, gp, post) ->
         if mode <> `Form then
           tyerror f.pl_loc env (NotAnExpression `Logic);
-        let fpath = trans_gamexfun env gp in
+        let fpath = trans_gamexfun env ue gp in
         let m = odfl "&hr" (omap unloc m) in
         let m = EcIdent.create m in
         let penv, qenv = EcEnv.Fun.hoareF m fpath env in
@@ -3879,7 +3890,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
           tyerror f.pl_loc env (NotAnExpression `Logic);
         let m = odfl "&hr" (omap unloc m) in
         let m = EcIdent.create m in
-        let fpath = trans_gamexfun env gp in
+        let fpath = trans_gamexfun env ue gp in
         let penv, qenv = EcEnv.Fun.hoareF m fpath env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in
@@ -3892,7 +3903,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
           tyerror f.pl_loc env (NotAnExpression `Logic);
         let m = odfl "&hr" (omap unloc m) in
         let m = EcIdent.create m in
-        let fpath = trans_gamexfun env gp in
+        let fpath = trans_gamexfun env ue gp in
         let penv, qenv = EcEnv.Fun.hoareF m fpath env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in
@@ -3906,7 +3917,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
     | PFlsless gp ->
         if mode <> `Form then
           tyerror f.pl_loc env (NotAnExpression `LL);
-        let fpath = trans_gamexfun env gp in
+        let fpath = trans_gamexfun env ue gp in
           f_losslessF fpath
 
     | PFequivF (ml, mr, pre, (gp1, gp2), post) ->
@@ -3916,8 +3927,8 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
         let ml = EcIdent.create ml in
         let mr = odfl "&2" (omap unloc mr) in
         let mr = EcIdent.create mr in
-        let fpath1 = trans_gamexfun env gp1 in
-        let fpath2 = trans_gamexfun env gp2 in
+        let fpath1 = trans_gamexfun env ue gp1 in
+        let fpath2 = trans_gamexfun env ue gp2 in
         let penv, qenv = EcEnv.Fun.equivF ml mr fpath1 fpath2 env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in
@@ -3932,8 +3943,8 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
         let ml = EcIdent.create ml in
         let mr = odfl "&2" (omap unloc mr) in
         let mr = EcIdent.create mr in
-        let fpath1 = trans_gamexfun env gp1 in
-        let fpath2 = trans_gamexfun env gp2 in
+        let fpath1 = trans_gamexfun env ue gp1 in
+        let fpath2 = trans_gamexfun env ue gp2 in
         let penv, qenv = EcEnv.Fun.equivF ml mr fpath1 fpath2 env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in

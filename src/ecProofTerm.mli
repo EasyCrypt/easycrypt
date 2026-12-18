@@ -81,8 +81,14 @@ val process_full_pterm_cut
   : prcut:('a -> form) -> pt_env -> 'a gppterm -> pt_ev
 val process_full_pterm
   : ?implicits:bool -> pt_env -> ppterm -> pt_ev
+(* Unify the indices of the procedure(s) of a judgment with those of
+   the procedure(s) it is used for. *)
+type procs = [`Single of EcAst.xfun | `Double of EcAst.xfun * EcAst.xfun]
+
+val pt_unify_procs : pt_ev -> procs -> unit
+
 val process_full_closed_pterm_cut
-  : prcut:('a -> form) -> pt_env -> 'a gppterm -> proofterm * form
+  : ?procs:procs -> prcut:('a -> form) -> pt_env -> 'a gppterm -> proofterm * form
 val process_full_closed_pterm
   : pt_env -> ppterm -> proofterm * form
 
@@ -96,7 +102,7 @@ val tc1_process_full_pterm_cut
 val tc1_process_full_pterm
  : ?implicits:bool -> tcenv1 -> ppterm -> pt_ev
 val tc1_process_full_closed_pterm_cut
- : prcut:('a -> form) -> tcenv1 -> 'a gppterm -> proofterm * form
+ : ?procs:procs -> prcut:('a -> form) -> tcenv1 -> 'a gppterm -> proofterm * form
 val tc1_process_full_closed_pterm
   : tcenv1 -> ppterm -> proofterm * form
 
