@@ -1855,9 +1855,12 @@ module LowSubst = struct
     let kind = odfl default_subst_kind kind in
     let env = LDecl.toenv hyps in
     let is_let x = match LDecl.by_id x hyps with LD_var (_, Some _) -> true | _ -> false in
+    (* An index variable is not an hypothesis of the goal: it also occurs
+       in types, and cannot be substituted away. *)
+    let is_idx x = List.exists (EcIdent.id_equal x) (LDecl.tohyps hyps).h_tvar.idxvars in
     match f.f_node, var with
     (* Substitution of logical variables *)
-    | Flocal x, None when kind.sk_local && not (is_let x) ->
+    | Flocal x, None when kind.sk_local && not (is_idx x) && not (is_let x) ->
         Some (`Local x)
 
     | Flocal x, Some (`Local y) when kind.sk_local && id_equal x y && not (is_let x) ->
