@@ -271,10 +271,23 @@ end) = struct
     | _, _ -> false
 
   (* -------------------------------------------------------------------- *)
+  (* The index parameters of two procedures are identified position by
+     position: [iparams_subst ip1 ip2] renames [ip2] to [ip1], if they
+     have the same length. *)
+  let iparams_subst (ip1 : EcIdent.t list) (ip2 : EcIdent.t list) =
+    if List.compare_lengths ip1 ip2 <> 0 then None
+    else if List.is_empty ip1 then Some EcSubst.empty
+    else Some (EcSubst.add_idxvars EcSubst.empty ip2
+                 (List.map (fun x -> TIVar x) ip1))
+
   let for_funsig env fs1 fs2 =
     fs1.fs_name = fs2.fs_name &&
-    for_type env fs1.fs_arg fs2.fs_arg &&
-    for_type env fs1.fs_ret fs2.fs_ret
+    match iparams_subst fs1.fs_iparams fs2.fs_iparams with
+    | None -> false
+    | Some s ->
+      let fs2 = EcSubst.subst_funsig s fs2 in
+      for_type env fs1.fs_arg fs2.fs_arg &&
+      for_type env fs1.fs_ret fs2.fs_ret
 
   (* -------------------------------------------------------------------- *)
   let add_modules env p1 p2 : EcEnv.env * EcSubst.subst =
@@ -368,6 +381,13 @@ end) = struct
 
   let for_function env ~norm f1 f2 =
     f1.f_name = f2.f_name &&
+    match iparams_subst f1.f_sig.fs_iparams f2.f_sig.fs_iparams with
+    | None -> false
+    | Some s ->
+      let f2 =
+        if EcSubst.is_empty s then f2 else
+          let f2 = EcSubst.subst_function s f2 in
+          { f2 with f_sig = { f2.f_sig with fs_iparams = f1.f_sig.fs_iparams } } in
       for_funsig env f1.f_sig f2.f_sig &&
         for_function_body env ~norm f1.f_def f2.f_def
 
