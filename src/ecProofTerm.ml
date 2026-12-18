@@ -1071,6 +1071,9 @@ let pt_unify_procs (pt : pt_ev) (procs : procs) =
   | FequivF   ef, `Double (xfl, xfr) ->
       unify ef.ef_fl xfl;
       unify ef.ef_fr xfr
+  | FeagerF   eg, `Double (xfl, xfr) ->
+      unify eg.eg_fl xfl;
+      unify eg.eg_fr xfr
   | _, _ -> ()
 
 (* -------------------------------------------------------------------- *)

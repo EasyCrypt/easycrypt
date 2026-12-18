@@ -244,8 +244,8 @@ qed.
    from that of the oracle when the oracle has index parameters: the
    hypothesis on the adversary would quantify over the indices of the
    oracle under an implication.  Such goals are rejected.  The tactics
-   [eager], [fel] and [outline] do not handle procedures with index
-   parameters either. *)
+   [fel] and [outline] do not handle procedures with index parameters
+   either. *)
 
 (* -------------------------------------------------------------------- *)
 (* Sections.  Inside a section, [declare index {n}] declares an index

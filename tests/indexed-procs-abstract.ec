@@ -270,16 +270,21 @@ lemma B_sim (A <: AT {-O}) :
 proof. sim. qed.
 
 (* -------------------------------------------------------------------- *)
-(* Other rules do not handle procedures with index parameters. *)
+(* eager: the oracle subgoals are stated at fresh indices (see
+   indexed-procs-eager.ec) *)
+module V = { var d : int }.
 
-(* eager *)
-lemma A_eager {n} (A <: AT {-O}) :
-  eager [O.c <- 0;, A(O).a[:n] ~ A(O).a[:n], O.c <- 0; :
-    ={t, glob A, O.c} ==> ={res, O.c}].
+lemma A_eager {n} (A <: AT {-O, -V}) :
+  eager [V.d <- 0;, A(O).a[:n] ~ A(O).a[:n], V.d <- 0; :
+    ={t, glob A, O.c, V.d} ==> ={res, O.c, V.d}].
 proof.
-expect fail "eager: does not handle procedures with index parameters"
-eager proc (={O.c}).
-abort.
+eager proc (={O.c, V.d}) => //; try by sim.
++ by eager proc; inline *; auto.
+by eager proc; inline *; auto.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* fel and outline do not handle procedures with index parameters. *)
 
 (* fel *)
 module Cnt : OT = {
