@@ -243,7 +243,8 @@ are index variables of the goals.
 At ``end section``, everything that depends on ``n`` is generalised over
 it:
 
-- types, operators and lemmas get ``n`` as an index binder;
+- types, operators (recursive or abstract ones included), abbreviations
+  and lemmas get ``n`` as an index binder;
 - a procedure (of a module or of a module type) that depends on ``n``
   gets it as an index parameter. A procedure depends on ``n`` when
   ``n`` occurs in the types of its parameters, result or local
@@ -257,14 +258,26 @@ it:
 
 The declared indices come first, in declaration order, before the own
 index parameters of the procedure, as for operators (``proc f {k}``
-becomes ``proc f {n k}``). An own index parameter named as a declared
-index is renamed.
+becomes ``proc f {n k}``). An own index parameter (of a procedure, an
+operator, a type or a lemma) named as a declared index is renamed.
 
 The following are rejected:
 
 - a global variable whose type depends on a declared index;
+- a module type with a parameter whose module type depends on a
+  declared index (``module type Adv (O : OT)``, where a procedure of
+  ``OT`` depends on ``n``). Once the section closed, a module of type
+  ``Adv``, e.g. an adversary, could call ``O`` at any index, whereas,
+  in the section, it can only call it at ``n``: the facts proved about
+  it, such as the oracle invariants of a ``call``, only hold at ``n``,
+  and generalising them would not be sound. Such a module type may be
+  local;
 - a declared module (``declare module A <: T``) whose module type
   depends on a declared index;
+- a non-local abbreviation that uses a declared index as an integer
+  (``abbrev m = 2 ^ n``): the indices of an abbreviation are inferred
+  at its use sites, where an integer has no counterpart. Such an
+  abbreviation may be local;
 - the application of a functor to a module whose procedure depends on
   a declared index when the corresponding procedure of the module type
   of the parameter does not (once the section is closed, the two would

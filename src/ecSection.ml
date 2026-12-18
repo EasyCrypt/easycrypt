@@ -1391,8 +1391,9 @@ let generalize_axiom to_gen prefix (name, ax) =
    A procedure depends on [n] when [n] occurs, once the generalized
    operators have been substituted ([op c = n] becomes [op c {n}] and a
    use of [c] becomes [c[:n]]), in the types of its arguments, result or
-   local variables, or in its body: as an integer, in an index, or in
-   the indices of a call.  A call to a generalized procedure gets the
+   local variables, or in its body: as an integer, in an index (types
+   of the binders of its expressions included), or in the indices of a
+   call.  A call to a generalized procedure gets the
    extra indices [n] (see [EcSubst.add_xfext_proc]): the procedures of a
    module being generalized in order, the dependency is transitive.  An
    alias, and a procedure of a module alias, have the index parameters
@@ -1412,6 +1413,8 @@ let generalize_axiom to_gen prefix (name, ax) =
    - a global variable whose type depends on [n] (the state of a module
      is shared by all the indices);
    - a declared module whose module type depends on [n];
+   - a module type with a parameter whose module type depends on [n]
+     (see [check_modtype_params]);
    - the application of a functor to a module whose procedure does not
      have the index parameters of the procedure of the module type of
      the functor parameter (it depends on [n] through its body only). *)
@@ -1481,12 +1484,28 @@ let check_declared_mod env idxs (id : EcIdent.t) ((mty, _) : mty_mr) =
              that depends on the declared index %s"
       (EcIdent.name id) (EcIdent.name x))
 
+(* A module type with a parameter whose module type depends on a
+   declared index is rejected: a procedure of a module of this module
+   type could, once the section is closed, call the procedures of its
+   parameter at any index, whereas in the section it could only call
+   them at the declared index, and the facts proved of it (e.g. oracle
+   invariants for an adversary) only hold at that index. *)
+let check_modtype_params env idxs (name : symbol) (ms : module_sig) =
+  List.iter (fun (x, mty) ->
+    modtype_idx env idxs mty |> oiter (fun id ->
+      hierror "the module type %s cannot have a parameter (%s) whose \
+               module type depends on the declared index %s"
+        name (EcIdent.name x) (EcIdent.name id)))
+    ms.mis_params
+
 (* -------------------------------------------------------------------- *)
 let generalize_modtype to_gen prefix (name, ms) =
   match ms.tms_loca with
   | `Local -> to_gen, None
   | `Global ->
     let ms = EcSubst.subst_top_modsig to_gen.tg_subst ms in
+    check_modtype_params to_gen.tg_env.sc_env to_gen.tg_params.idxvars
+      name ms.tms_sig;
     let extras = ref Msym.empty in
     let for1 (Tys_function fs) =
       let extra = generalize_extra_idx to_gen (funsig_fv Mid.empty fs) in
@@ -2017,8 +2036,11 @@ let check_modtype scenv prefix name ms =
   match ms.tms_loca with
   | `Local -> check_section scenv from
   | `Global ->
-    if scenv.sc_insec then
-      on_modsig (aenv_of scenv (cb scenv from cd_glob)) ms.tms_sig
+    if scenv.sc_insec then begin
+      on_modsig (aenv_of scenv (cb scenv from cd_glob)) ms.tms_sig;
+      check_modtype_params scenv.sc_env
+        (EcEnv.declared_indices scenv.sc_env) name ms.tms_sig
+    end
 
 
 let check_module scenv prefix tme =

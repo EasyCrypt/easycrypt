@@ -523,3 +523,71 @@ lemma L_ll {n}: islossless L.f[:n]." by print L_ll.
 expect "* In [lemmas or axioms]:
 
 lemma triv: 0 <= 0." by print triv.
+
+(* -------------------------------------------------------------------- *)
+(* A procedure depends on a declared index that only occurs in the type
+   of a binder of one of its expressions. *)
+section.
+declare index {n}.
+
+module B = {
+  proc f () : bool = {
+    var b : bool;
+
+    b <- exists (_ : int array<:n>), true;
+    return b;
+  }
+
+  proc g () : bool = {
+    return forall (_ : int array<:n>), true;
+  }
+}.
+
+lemma B_f : hoare [B.f : true ==> res].
+proof. by proc; auto. qed.
+end section.
+
+expect "* In [modules]:
+
+module B = {
+  proc f {n} () : bool = {
+    var b : bool;
+    
+    b <- exists (_ : int array<:n>), true;
+    
+    return b;
+  }
+  
+  proc g {n} () : bool = {
+    return forall (_ : int array<:n>), true;
+  }
+}." by print B.
+
+expect "* In [lemmas or axioms]:
+
+lemma B_f {n}: hoare[ B.f[:n] : true ==> res ]." by print B_f.
+
+(* -------------------------------------------------------------------- *)
+(* A local module type may have a parameter whose module type depends on
+   a declared index (see indexed-procs-section-modtype-param.ec): it is
+   dropped on close, with the local functors and lemmas that use it. *)
+section.
+declare index {n}.
+
+module type OT = {
+  proc g (t : int array<:n>) : unit
+}.
+
+local module type LAdv (O : OT) = {
+  proc run () : unit
+}.
+
+local module LG (A : LAdv) (O : OT) = {
+  proc main () : unit = {
+    A(O).run();
+  }
+}.
+
+local lemma LG_true (A <: LAdv) (O <: OT) : hoare [LG(A, O).main : true ==> true].
+proof. by proc; call (_: true); auto. qed.
+end section.
