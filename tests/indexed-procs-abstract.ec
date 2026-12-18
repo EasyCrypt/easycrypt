@@ -230,6 +230,34 @@ expect fail "the oracle O.o has index parameters: the losslessness of an abstrac
 proc (0 < O'.c) (O.c{1} = O'.c{2}) (true).
 abort.
 
+(* Losslessness through a procedure alias: the hypothesis is about the
+   aliased procedure, at the indices of the alias, and only its oracles
+   matter. *)
+module type AT3 (O : OT) = {
+  proc a {n} (t : int array<:n>) : int array<:n> {O.p}
+  proc b {m} (t : int array<:m>) : int array<:m> {O.o, O.p}
+}.
+
+module NA (A : AT3) = {
+  proc b = A(O).a
+  proc a = A(O).b
+}.
+
+lemma NA_b_ll {k} (A <: AT3 {-O}) :
+     (forall (O <: OT {-A}), islossless O.p => islossless A(O).a[:k])
+  => islossless NA(A).b[:k].
+proof.
+move=> A_ll; proc true; 1,2: by [].
++ exact A_ll.
+by proc; auto.
+qed.
+
+lemma NA_a_ll {k} (A <: AT3 {-O}) : islossless NA(A).a[:k].
+proof.
+expect fail "the oracle O.o has index parameters: the losslessness of an abstract procedure calling it is not supported (it would quantify over the indices of the oracle under an implication)"
+proc true.
+abort.
+
 (* -------------------------------------------------------------------- *)
 (* Other rules do not handle procedures with index parameters. *)
 
