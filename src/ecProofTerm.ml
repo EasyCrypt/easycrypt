@@ -1051,6 +1051,10 @@ let pt_unify_procs (pt : pt_ev) (procs : procs) =
   let env  = LDecl.toenv hyps in
   let ue   = pt.ptev_env.pte_ue in
 
+  (* Failures are ignored on purpose: this only instantiates index
+     variables. The tactic using the proof term checks afterwards, by
+     conversion, that it proves the judgment for these procedures, so a
+     mismatch is reported there. *)
   let unify (xf1 : xfun) (xf2 : xfun) =
     if List.compare_lengths xf1.xf_idx xf2.xf_idx = 0 then
       List.iter2

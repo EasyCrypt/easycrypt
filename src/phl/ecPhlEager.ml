@@ -492,12 +492,14 @@ let process_fun_abs inv tc =
   t_eager_fun_abs { ml; mr; inv } tc
 
 let process_call info tc =
+  (* The shape of the goal is checked first: the calls give the
+     indices at which a lemma generalised over indices is used. *)
+  let es = tc1_as_equivS tc in
+  let (_, fl, _), sl = tc1_last_call tc es.es_sl in
+  let (_, fr, _), sr = tc1_first_call tc es.es_sr in
+
   let process_cut' fpre fpost =
     let env, hyps, _ = FApi.tc1_eflat tc in
-    let es = tc1_as_equivS tc in
-
-    let (_, fl, _), sl = tc1_last_call tc es.es_sl in
-    let (_, fr, _), sr = tc1_first_call tc es.es_sr in
 
     check_only_global !!tc env sl;
     check_only_global !!tc env sr;
@@ -514,16 +516,9 @@ let process_call info tc =
     | _ -> tc_error !!tc "eager: invalid call specification"
   in
 
-  (* A lemma generalised over indices is used at the indices of the
-     calls. *)
-  let procs =
-    let es = tc1_as_equivS tc in
-    match s_last destr_call es.es_sl, s_first destr_call es.es_sr with
-    | Some ((_, fl, _), _), Some ((_, fr, _), _) -> Some (`Double (fl, fr))
-    | _, _ -> None in
-
   let pt, ax =
-    PT.tc1_process_full_closed_pterm_cut ?procs ~prcut:process_cut tc info
+    PT.tc1_process_full_closed_pterm_cut
+      ~procs:(`Double (fl, fr)) ~prcut:process_cut tc info
   in
   let eg = pf_as_eagerF !!tc ax in
 

@@ -300,7 +300,8 @@ An eager judgment ``eager [S, f[:e₁] ~ g[:e₂], S' : P ==> Q]`` names
 its two procedures with their indices, like an ``equiv``. ``eager
 proc`` on concrete procedures works on their bodies instantiated at
 these indices, and ``eager call`` instantiates a lemma with index
-binders at the indices of the two calls.
+binders at the indices of the two calls. ``exact`` and ``apply`` infer
+the indices of such a lemma from the eager goal, as for an ``equiv``.
 
 ``eager proc I`` on an abstract procedure requires both sides to be the
 same abstract procedure at the same indices. The subgoals on an oracle
