@@ -966,7 +966,8 @@ module Ax = struct
              binder on close to the lemmas whose statement depends on
              them.  All of them are registered, not only those that occur
              in the statement: the proof may use an index the statement
-             does not mention (e.g. [have h : 0 <= n by smt(ge0_index)]).
+             does not mention, e.g. through the body of a procedure that
+             depends on it ([islossless M.f] with a loop up to [n]).
              Their non-negativity is NOT injected automatically: proofs
              that need [0 <= n] obtain it explicitly (e.g. from
              [Int.ge0_index]). *)
