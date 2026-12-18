@@ -787,7 +787,7 @@ type inline_info = [
 (* -------------------------------------------------------------------- *)
 type outline_kind =
   | OKstmt of pstmt
-  | OKproc of pgamepath * bool
+  | OKproc of pgamexfun * bool
 
 type outline_info = {
     outline_side: side;

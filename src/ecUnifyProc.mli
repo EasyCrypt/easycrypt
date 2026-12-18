@@ -32,5 +32,9 @@ exception UnificationError of u_error
     perform unification with `s` and `f.body`.
 
   Both modes result in a closed function call instruction `r' <@ f(a'1, ..., a'n);`
+
+  `f` is an instance of a procedure: a procedure with index parameters is
+  given with its indices, its body is instantiated at these indices, and
+  the call names the same instance.
  *)
-val unify_func : EcEnv.env -> [`Exact | `Alias] -> EcPath.xpath -> stmt -> stmt
+val unify_func : EcEnv.env -> [`Exact | `Alias] -> EcAst.xfun -> stmt -> stmt

@@ -3300,8 +3300,8 @@ interleave_info:
 
 %inline outline_kind:
 | BY s=brace(stmt) { OKstmt(s) }
-| TILD f=loc(fident) { OKproc(f, true) }
-| f=loc(fident) { OKproc(f, false) }
+| TILD f=fxident { OKproc(f, true) }
+| f=fxident { OKproc(f, false) }
 
 direction:
 | RRARROW { (`Forward  :> pdirection) }

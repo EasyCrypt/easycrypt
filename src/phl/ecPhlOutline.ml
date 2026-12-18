@@ -22,7 +22,7 @@ let t_auto_equiv_sim =
 (* The main tactic *)
 
 type outline_variant =
-  | OV_Proc of [`Exact | `Alias] * EcPath.xpath
+  | OV_Proc of [`Exact | `Alias] * EcAst.xfun
   | OV_Stmt of stmt
 
 let t_outline side cpr variant tc =
@@ -35,10 +35,19 @@ let t_outline side cpr variant tc =
     | `Right -> goal.es_sr
   in
 
-  (* The outlined call would name the procedure without indices. *)
+  (* The outlined call names an instance of the procedure: it must be
+     given at all its indices. *)
   begin match variant with
-  | OV_Proc (_, f) when EcLowPhlGoal.has_iparams env f ->
-      tc_error !!tc "outline: does not handle procedures with index parameters"
+  | OV_Proc (_, f) ->
+      let nip = EcLowPhlGoal.fun_nb_iparams env f.xf_path in
+      if List.length f.xf_idx <> nip then
+        tc_error_lazy !!tc (fun fmt ->
+          let ppe = EcPrinting.PPEnv.ofenv env in
+          Format.fprintf fmt
+            "outline: the procedure %a has %d index parameter(s), \
+             but %d index(es) are given"
+            (EcPrinting.pp_funname ppe) f.xf_path nip
+            (List.length f.xf_idx))
   | _ -> () end;
 
   let doit env si =
@@ -75,7 +84,15 @@ let process_outline info tc =
       t_outline side range (OV_Stmt s) tc
     | OKproc (f, alias) ->
       (* Get the function *)
-      let f = EcTyping.trans_gamepath env f in
+      (* The indices of the procedure are not inferred from the code:
+         they must be given, [M.f[:e]]. *)
+      let f =
+        let hyps = tc1_hyps tc in
+        let ue = EcProofTyping.unienv_of_hyps hyps in
+        let f = EcTyping.trans_gamexfun env ue f in
+        if not (EcUnify.UniEnv.closed ue) then
+          tc_error !!tc "outline: cannot infer all the indices of the procedure";
+        EcCoreSubst.Fsubst.xf_subst (EcUnify.UniEnv.close_subst ue) f in
       let mode = if alias then `Alias else `Exact in
       t_outline side range (OV_Proc (mode, f)) tc
   with
