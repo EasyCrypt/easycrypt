@@ -37,6 +37,16 @@ val add_pddef    : ?idxs:EcIdent.t list -> subst -> path -> (EcIdent.t list * fo
 val add_moddef   : subst -> src:mpath -> dst:mpath -> subst
 val add_memory   : subst -> EcIdent.t -> EcIdent.t -> subst
 
+(* Extra leading index arguments of the calls to some procedures (see
+   the closing of sections): [add_xfext_proc s xp idx] for the concrete
+   procedure [xp] (its module arguments are ignored),
+   [add_xfext_modtype s p idx] for the procedures of the module type [p],
+   that apply to the modules bound with this type. *)
+val add_xfext_proc    : subst -> xpath -> tindex list -> subst
+val add_xfext_modtype : subst -> path -> tindex list EcSymbols.Msym.t -> subst
+val xfext_proc        : subst -> xpath -> tindex list
+val bind_xfext_local  : subst -> EcIdent.t -> module_type -> subst
+
 val add_flocal : subst -> EcIdent.t -> form -> subst
 val add_idxvar  : subst -> EcIdent.t -> tindex -> subst
 val add_idxvars : subst -> EcIdent.t list -> tindex list -> subst

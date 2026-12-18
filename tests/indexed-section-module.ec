@@ -1,23 +1,22 @@
 (* A section-declared index is generalized as an [{n}] binder on section
-   close.  Modules and module types have no index binder, so a non-local
-   one must not mention a declared index: it would stay free once the
-   section is closed.  Local ones are dropped on close and are accepted. *)
+   close.  The procedures of a non-local module (type) that depend on it
+   get it as a leading index parameter.  A global variable has no index
+   binder: its type cannot depend on a declared index.  Local modules
+   and module types are dropped on close. *)
 
 require import AllCore IArray.
 
 section.
 declare index {n}.
 
-(* --- rejected: argument and result types ---------------------------- *)
-expect fail "module N1 cannot depend on the declared index n"
+(* --- argument and result types -------------------------------------- *)
 module N1 = {
   proc f (t : int array<:n>) : int array<:n> = {
     return t;
   }
 }.
 
-(* --- rejected: local variable only ---------------------------------- *)
-expect fail "module N2 cannot depend on the declared index n"
+(* --- local variable only -------------------------------------------- *)
 module N2 = {
   proc f () : unit = {
     var t : int array<:n>;
@@ -25,8 +24,7 @@ module N2 = {
   }
 }.
 
-(* --- rejected: the index used as an integer in the body ------------- *)
-expect fail "module N3 cannot depend on the declared index n"
+(* --- the index used as an integer in the body ----------------------- *)
 module N3 = {
   proc f () : int = {
     return n;
@@ -34,33 +32,50 @@ module N3 = {
 }.
 
 (* --- rejected: global variable -------------------------------------- *)
-expect fail "module N4 cannot depend on the declared index n"
+expect fail "module N4: the global variable t cannot depend on the declared index n"
 module N4 = {
   var t : int array<:n>
 }.
 
-(* --- rejected: nested module ---------------------------------------- *)
-expect fail "module N5 cannot depend on the declared index n"
+expect fail "module N4: the global variable I.t cannot depend on the declared index n"
+module N4 = {
+  module I = {
+    var t : int array<:n>
+  }
+}.
+
+(* --- nested module -------------------------------------------------- *)
 module N5 = {
   module I = {
     proc f (t : int array<:n>) : unit = { }
   }
 }.
 
-(* --- rejected: module type ------------------------------------------ *)
-expect fail "module type T1 cannot depend on the declared index n"
+(* --- module type ---------------------------------------------------- *)
 module type T1 = {
   proc f (t : int array<:n>) : int array<:n>
 }.
 
-(* --- accepted: no dependency ---------------------------------------- *)
+(* --- rejected: declared module whose module type depends on [n] ---- *)
+expect fail "declared module A cannot have a module type that depends on the declared index n"
+declare module A <: T1.
+
+(* ... also through the module type of one of its parameters *)
+module type T2 (O : T1) = {
+  proc g () : unit
+}.
+
+expect fail "declared module A cannot have a module type that depends on the declared index n"
+declare module A <: T2.
+
+(* --- no dependency -------------------------------------------------- *)
 module G = {
   proc f (t : int array<:8>) : int array<:8> = {
     return t;
   }
 }.
 
-(* --- accepted: local module and module type ------------------------- *)
+(* --- local module and module type ----------------------------------- *)
 local module type LT = {
   proc f (t : int array<:n>) : int array<:n>
 }.
@@ -80,12 +95,62 @@ proof. by proc; auto=> /> &hr lt0n; rewrite get_set. qed.
 lemma G_f : hoare [G.f : arg = witness ==> res = witness].
 proof. by proc; auto. qed.
 
+lemma N3_f : hoare [N3.f : true ==> res = n].
+proof. by proc. qed.
+
 end section.
+
+expect "* In [modules]:
+
+module N1 = {
+  proc f {n} (t : int array<:n>) : int array<:n> = {
+    return t;
+  }
+}." by print N1.
+
+expect "* In [modules]:
+
+module N2 = {
+  proc f {n} () : unit = {
+    var t : int array<:n>;
+    
+    t <- witness<:int array<:n>>;
+  }
+}." by print N2.
+
+expect "* In [modules]:
+
+module N5 = {
+  module I = {
+    proc f {n} (t : int array<:n>) : unit = {}
+  }
+}." by print N5.
+
+expect "* In [module types]:
+
+module type T1 = {
+  proc f {n} (t : int array<:n>) : int array<:n> {} 
+}." by print T1.
+
+expect "* In [modules]:
+
+module G = {
+  proc f(t : int array<:8>) : int array<:8> = {
+    return t;
+  }
+}." by print G.
+
+expect "* In [lemmas or axioms]:
+
+lemma N3_f {n}: hoare[ N3.f[:n] : true ==> res = n ]." by print N3_f.
+
+lemma N3_f8 : hoare [N3.f[:8] : true ==> res = 8].
+proof. exact (N3_f[:8]). qed.
 
 (* -------------------------------------------------------------------- *)
 (* The dependency may go through an operator that is itself generalized
    over the declared index.  The module does not mention the index
-   before the section is closed: the error is raised on close. *)
+   before the section is closed. *)
 section.
 declare index {n}.
 
@@ -97,5 +162,18 @@ module N6 = {
   }
 }.
 
-expect fail "module Top.N6 cannot depend on the declared index n"
+lemma N6_f : hoare [N6.f : true ==> res = n].
+proof. by proc; auto. qed.
 end section.
+
+expect "* In [modules]:
+
+module N6 = {
+  proc f {n} () : int = {
+    return c[:n];
+  }
+}." by print N6.
+
+expect "* In [lemmas or axioms]:
+
+lemma N6_f {n}: hoare[ N6.f[:n] : true ==> res = n ]." by print N6_f.

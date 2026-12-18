@@ -137,6 +137,7 @@ type aenv = {
   cb    : cb;                 (* Dep. analysis callback *)
   cache : acache ref;         (* Dep. analysis cache *)
   deps  : Deps.t;             (* Recorded deps. of operators and types *)
+  app   : mpath -> unit;      (* Called on every module path *)
 }
 
 and acache = {
@@ -149,11 +150,14 @@ let empty_acache : acache =
   { op = Sp.empty; type_ = Sp.empty; }
 
 (* -------------------------------------------------------------------- *)
-let mkaenv ?(deps = Deps.empty) (env : EcEnv.env) (cb : cb) : aenv =
-  { env; cb; cache = ref empty_acache; deps; }
+let mkaenv
+  ?(deps = Deps.empty) ?(app = fun _ -> ()) (env : EcEnv.env) (cb : cb) : aenv
+=
+  { env; cb; cache = ref empty_acache; deps; app; }
 
 (* -------------------------------------------------------------------- *)
 let rec on_mp (aenv : aenv) (mp : mpath) =
+  aenv.app mp;
   aenv.cb (`Module (m_functor mp));
   List.iter (on_mp aenv) mp.m_args
 
@@ -693,7 +697,10 @@ type to_gen =
     tg_params  : ty_params;
     tg_binds   : bind list;
     tg_subst   : EcSubst.subst;
-    tg_clear   : to_clear; }
+    tg_clear   : to_clear;
+    tg_bodyidx : Sx.t;
+    (* The generalized procedures (argument-free paths) with an extra
+       index that does not occur in their signature. *) }
 
 and bind =
   | Binding of binding
@@ -1029,10 +1036,11 @@ let rec generalize_extra_forall ~imply binds f =
 let first_idx (idxs : EcIdent.t list) (fv : int Mid.t) =
   List.find_opt (fun id -> Mid.mem id fv) idxs
 
-(* Rename the index parameters [iparams] of an operator, a lemma or a
-   type that clash, by name, with the declared indices [extra] it gets
-   (index variables are referred to by name, and two parameters with the
-   same name are confusing).  Returns the renaming. *)
+(* Rename the index parameters [iparams] of an operator, a lemma, a type
+   or a procedure that clash, by name, with the declared indices [extra]
+   it gets (index parameters of procedures are referred to by name, and
+   two parameters with the same name are confusing).  Returns the
+   renaming. *)
 let rename_iparams (extra : EcIdent.t list) (iparams : EcIdent.t list) =
   let used s taken = List.exists (fun x -> EcIdent.name x = s) taken in
   let clash = List.exists (fun x -> used (EcIdent.name x) extra) iparams in
@@ -1372,23 +1380,41 @@ let generalize_axiom to_gen prefix (name, ax) =
       { to_gen with tg_binds = add_imp to_gen.tg_binds ax.ax_spec } in
     to_gen, None
 
-(* A section-declared index is generalized, on section close, as an
-   [{n}] binder of the operators and lemmas that use it.  Module types
-   and modules have no index binder: a non-local one that mentions a
-   declared index would keep it free once the section is closed.
+(* -------------------------------------------------------------------- *)
+(* Modules, module types and the declared indices.
 
-   The check is done twice.  At declaration, on the free variables of
-   the module (type), for an error at the right location.  On section
-   close, once the generalized operators have been substituted, for the
-   dependencies that go through an operator: [op c = n] becomes
-   [op c {n}] and a use of [c] becomes [c[:n]]. *)
-let check_declared_idx env (idxs : EcIdent.t list) who (fv : int Mid.t) =
-  let doit id =
-    if Mid.mem id fv then
-      hierror "%a cannot depend on the declared index %s"
-        (pp_cbarg env) who (EcIdent.name id)
-  in List.iter doit idxs
+   A procedure that depends on a declared index [n] is generalized over
+   it on section close: [n] becomes a leading index parameter of the
+   procedure, before its own ([proc f {k}] becomes [proc f {n k}]; the
+   declared indices in declaration order, as for operators).
 
+   A procedure depends on [n] when [n] occurs, once the generalized
+   operators have been substituted ([op c = n] becomes [op c {n}] and a
+   use of [c] becomes [c[:n]]), in the types of its arguments, result or
+   local variables, or in its body: as an integer, in an index, or in
+   the indices of a call.  A call to a generalized procedure gets the
+   extra indices [n] (see [EcSubst.add_xfext_proc]): the procedures of a
+   module being generalized in order, the dependency is transitive.  An
+   alias, and a procedure of a module alias, have the index parameters
+   of the aliased procedure.
+
+   A procedure of a module type depends on [n] when [n] occurs in its
+   types; it gets [n] the same way, and so do the calls to the
+   procedures of the modules bound with this module type (functor
+   parameters, quantified modules).  Restrictions and oracle infos name
+   procedures and are not changed.
+
+   The lemmas are generalized over [n] as soon as their statement
+   mentions a generalized procedure: its judgments and probabilities
+   get the extra indices.
+
+   Rejected, since they have no index binder:
+   - a global variable whose type depends on [n] (the state of a module
+     is shared by all the indices);
+   - a declared module whose module type depends on [n];
+   - the application of a functor to a module whose procedure does not
+     have the index parameters of the procedure of the module type of
+     the functor parameter (it depends on [n] through its body only). *)
 let funsig_fv (fv : int Mid.t) (fs : funsig) =
   let fv = EcIdent.fv_union fv fs.fs_arg.ty_fv in
   let fv = EcIdent.fv_union fv fs.fs_ret.ty_fv in
@@ -1401,50 +1427,204 @@ let modsig_fv (ms : module_sig) =
     (fun fv (Tys_function fs) -> funsig_fv fv fs)
     Mid.empty ms.mis_body
 
-let rec module_fv (fv : int Mid.t) (me : module_expr) =
+let function_fv (f : function_) =
+  let fv = funsig_fv Mid.empty f.f_sig in
+  match f.f_def with
+  | FBalias _ | FBabs _ -> fv
+  | FBdef def ->
+    let fv =
+      List.fold_left
+        (fun fv x -> EcIdent.fv_union fv x.v_type.ty_fv)
+        fv def.f_locals in
+    let fv = stmt_idx_fv fv def.f_body in
+    ofold (fun e fv -> expr_idx_fv fv e) fv def.f_ret
+
+let tindex_of_ids (ids : EcIdent.t list) =
+  List.map (fun x -> TIVar x) ids
+
+let ids_of_tindex (idx : tindex list) =
+  List.map (function TIVar x -> x | _ -> assert false) idx
+
+(* -------------------------------------------------------------------- *)
+(* [top]: the top-level module, [sub]: the path of the variable in it. *)
+let check_global env (idxs : EcIdent.t list) (top : mpath) sub (v : variable) =
+  first_idx idxs v.v_type.ty_fv |> oiter (fun id ->
+    let name = String.concat "." (sub @ [v.v_name]) in
+    hierror "%a: the global variable %s cannot depend on the declared index %s"
+      (pp_cbarg env) (`Module top) name (EcIdent.name id))
+
+let rec check_globals env idxs (top : mpath) sub (me : module_expr) =
   match me.me_body with
-  | ME_Alias _ | ME_Decl _ -> fv
-  | ME_Structure st -> List.fold_left mstruct1_fv fv st.ms_body
+  | ME_Alias _ | ME_Decl _ -> ()
+  | ME_Structure st ->
+    List.iter (function
+      | MI_Variable v  -> check_global env idxs top sub v
+      | MI_Module   me -> check_globals env idxs top (sub @ [me.me_name]) me
+      | MI_Function _  -> ())
+      st.ms_body
 
-and mstruct1_fv (fv : int Mid.t) (item : module_item) =
-  match item with
-  | MI_Module   me -> module_fv fv me
-  | MI_Variable x  -> EcIdent.fv_union fv x.v_type.ty_fv
-  | MI_Function f  ->
-    let fv = funsig_fv fv f.f_sig in
-    match f.f_def with
-    | FBalias _ | FBabs _ -> fv
-    | FBdef def ->
-      let fv =
-        List.fold_left
-          (fun fv x -> EcIdent.fv_union fv x.v_type.ty_fv)
-          fv def.f_locals in
-      let fv = stmt_idx_fv fv def.f_body in
-      ofold (fun e fv -> expr_idx_fv fv e) fv def.f_ret
+(* The first declared index that the module type [mty] depends on,
+   through the procedures of its signature or of the module types of
+   its parameters. *)
+let rec modtype_idx env (idxs : EcIdent.t list) (mty : module_type) =
+  let sig_ = EcEnv.ModTy.sig_of_mt env mty in
+  match first_idx idxs (modsig_fv sig_) with
+  | Some id -> Some id
+  | None ->
+    List.opick
+      (fun (_, mty) -> modtype_idx env idxs mty)
+      (mty.mt_params @ sig_.mis_params)
 
+let check_declared_mod env idxs (id : EcIdent.t) ((mty, _) : mty_mr) =
+  modtype_idx env idxs mty |> oiter (fun x ->
+    hierror "declared module %s cannot have a module type \
+             that depends on the declared index %s"
+      (EcIdent.name id) (EcIdent.name x))
+
+(* -------------------------------------------------------------------- *)
 let generalize_modtype to_gen prefix (name, ms) =
   match ms.tms_loca with
   | `Local -> to_gen, None
   | `Global ->
     let ms = EcSubst.subst_top_modsig to_gen.tg_subst ms in
-    check_declared_idx to_gen.tg_env.sc_env to_gen.tg_params.idxvars
-      (`ModuleType (EcPath.pqname prefix name)) (modsig_fv ms.tms_sig);
-    to_gen, Some (Th_modtype (name, ms))
+    let extras = ref Msym.empty in
+    let for1 (Tys_function fs) =
+      let extra = generalize_extra_idx to_gen (funsig_fv Mid.empty fs) in
+      if not (List.is_empty extra) then
+        extras := Msym.add fs.fs_name (tindex_of_ids extra) !extras;
+      let fs =
+        match rename_iparams extra fs.fs_iparams with
+        | None -> fs
+        | Some (s, iparams) ->
+          { (EcSubst.subst_funsig s fs) with fs_iparams = iparams } in
+      Tys_function { fs with fs_iparams = extra @ fs.fs_iparams } in
+    let mis_body = List.map for1 ms.tms_sig.mis_body in
+    let ms = { ms with tms_sig = { ms.tms_sig with mis_body } } in
+    let tg_subst =
+      EcSubst.add_xfext_modtype to_gen.tg_subst (pqname prefix name) !extras in
+    { to_gen with tg_subst }, Some (Th_modtype (name, ms))
+
+(* -------------------------------------------------------------------- *)
+(* Generalize the module expression [me], at path [self] in the
+   top-level module [top] ([sub] is the path of [self] in [top]).
+   [target] is the module that [me] is an alias of, if any.  Returns
+   the substitution extended with the generalized procedures. *)
+let rec generalize_module_expr
+  (to_gen : to_gen) (bodyidx : xpath list ref) (s : EcSubst.subst)
+  ~(top : mpath) ~(sub : symbol list) ~(self : mpath)
+  ~(target : mpath option) (me : module_expr)
+=
+  let env  = to_gen.tg_env.sc_env in
+  let idxs = to_gen.tg_params.idxvars in
+
+  (* The procedures of the functor parameters have the extra indices
+     of their module type. *)
+  let me_params =
+    List.map (fun (a, aty) -> (a, EcSubst.subst_modtype s aty)) me.me_params in
+  let s =
+    List.fold_left
+      (fun s (a, aty) -> EcSubst.bind_xfext_local s a aty)
+      s me_params in
+
+  let target =
+    match me.me_body with
+    | ME_Alias (_, mp) -> Some (EcSubst.subst_mpath s mp)
+    | _ -> target in
+
+  let gen_item (s : EcSubst.subst) (item : module_item) =
+    match item with
+    | MI_Variable v ->
+      let v = { v with v_type = EcSubst.subst_ty s v.v_type } in
+      check_global env idxs top sub v;
+      (s, MI_Variable v)
+
+    | MI_Module me ->
+      let s, me =
+        generalize_module_expr to_gen bodyidx s
+          ~top ~sub:(sub @ [me.me_name]) ~self:(mqname self me.me_name)
+          ~target:(omap (fun t -> mqname t me.me_name) target) me in
+      (s, MI_Module me)
+
+    | MI_Function f ->
+      let f = EcSubst.subst_function s f in
+      let extra =
+        match target, f.f_def with
+        | Some t, _ ->
+          ids_of_tindex (EcSubst.xfext_proc s (xpath t f.f_name))
+        | None, FBalias xp ->
+          ids_of_tindex (EcSubst.xfext_proc s xp)
+        | None, _ ->
+          generalize_extra_idx to_gen (function_fv f) in
+      let sigidx = generalize_extra_idx to_gen (funsig_fv Mid.empty f.f_sig) in
+      let xp = xpath self f.f_name in
+      if not (List.equal EcIdent.id_equal extra sigidx) then
+        bodyidx := xp :: !bodyidx;
+      let f =
+        match rename_iparams extra f.f_sig.fs_iparams with
+        | None -> f
+        | Some (s, iparams) ->
+          let f = EcSubst.subst_function s f in
+          { f with f_sig = { f.f_sig with fs_iparams = iparams } } in
+      let f_sig = { f.f_sig with fs_iparams = extra @ f.f_sig.fs_iparams } in
+      let s = EcSubst.add_xfext_proc s xp (tindex_of_ids extra) in
+      (s, MI_Function { f with f_sig })
+  in
+
+  let s, me_body, me_comps =
+    match me.me_body with
+    | ME_Structure st ->
+      let s, items = List.fold_left_map gen_item s st.ms_body in
+      (s, ME_Structure { ms_body = items }, items)
+    | ME_Alias (arity, _) ->
+      let s, comps = List.fold_left_map gen_item s me.me_comps in
+      (s, ME_Alias (arity, oget target), comps)
+    | ME_Decl _ ->
+      assert false in
+
+  (* The signature of the module: the one of its generalized procedures. *)
+  let me_sig_body =
+    let for1 (Tys_function fs) =
+      let fs' =
+        List.opick (function
+          | MI_Function f when f.f_name = fs.fs_name ->
+            Some { f.f_sig with fs_name = fs.fs_name }
+          | _ -> None) me_comps in
+      Tys_function (ofdfl (fun () -> EcSubst.subst_funsig s fs) fs') in
+    List.map for1 me.me_sig_body in
+
+  let me =
+    { me_name     = me.me_name;
+      me_params;
+      me_body;
+      me_comps;
+      me_sig_body;
+      me_oinfos   = EcSubst.subst_oracle_infos s me.me_oinfos; } in
+
+  (s, me)
+
+let generalize_module_expr to_gen ~top me =
+  let bodyidx = ref [] in
+  let s, me =
+    generalize_module_expr to_gen bodyidx to_gen.tg_subst
+      ~top ~sub:[] ~self:top ~target:None me in
+  let tg_bodyidx =
+    List.fold_left (fun sx xp -> Sx.add xp sx) to_gen.tg_bodyidx !bodyidx in
+  ({ to_gen with tg_subst = s; tg_bodyidx; }, me)
 
 let generalize_module to_gen prefix me =
   match me.tme_loca with
   | `Local -> to_gen, None
 
   | `Global -> begin
-    let me = EcSubst.subst_top_module to_gen.tg_subst me in
+    let top = EcPath.mpath_crt (EcPath.pqname prefix me.tme_expr.me_name) [] None in
 
-    check_declared_idx to_gen.tg_env.sc_env to_gen.tg_params.idxvars
-      (`Module (EcPath.mpath_crt
-                  (EcPath.pqname prefix me.tme_expr.me_name) [] None))
-      (module_fv Mid.empty me.tme_expr);
+    let generalize () =
+      let to_gen, tme_expr = generalize_module_expr to_gen ~top me.tme_expr in
+      to_gen, Some (Th_module { me with tme_expr }) in
 
     match me.tme_expr.me_body with
     | ME_Alias (_, mp) -> begin
+      let mp = EcSubst.subst_mpath to_gen.tg_subst mp in
       let bds = to_gen.tg_binds in
       let bds = List.filter_map (function Binding (m, GTmodty _) -> Some m | _ -> None) bds in
       let bds = Sid.of_list bds in
@@ -1459,23 +1639,112 @@ let generalize_module to_gen prefix me =
 
       try
         on_mp (aenv_of to_gen.tg_env check_gen) mp;
-        to_gen, Some (Th_module me)
+        generalize ()
 
       with Inline ->
         let to_gen = { to_gen with tg_subst =
-          EcSubst.add_moddef
-            ~src:(EcPath.mpath_crt
-                    (EcPath.pqname prefix me.tme_expr.me_name) [] None)
-            ~dst:mp to_gen.tg_subst } in
+          EcSubst.add_moddef ~src:top ~dst:mp to_gen.tg_subst } in
         to_gen, None
     end
 
     | _ ->
       (* FIXME section: we can generalize declare module *)
-      to_gen, Some (Th_module me)
+      generalize ()
   end
 
   | `Declare -> assert false (* should be a LC_decl_mod *)
+
+(* -------------------------------------------------------------------- *)
+(* A functor applied to concrete modules: each procedure of the module
+   type of a parameter and the corresponding procedure of the argument
+   must have the same extra indices.  When the module type of the
+   parameters is not known (a quantified functor), the argument must
+   have no procedure that depends on a declared index through its body
+   only. *)
+let check_mod_app (to_gen : to_gen) (mp : mpath) =
+  let env  = to_gen.tg_env.sc_env in
+  let idxs = to_gen.tg_params.idxvars in
+  let ppe  = EcPrinting.PPEnv.ofenv env in
+
+  let pp_mod fmt (mp : mpath) =
+    let ppe =
+      match mp.m_top with
+      | `Local id when not (EcEnv.Mod.is_declared id env) ->
+        EcPrinting.PPEnv.add_locals ppe [id]
+      | _ -> ppe in
+    EcPrinting.pp_topmod ppe fmt mp in
+
+  let fct = m_functor mp in
+
+  let params =
+    match mp.m_top with
+    | `Concrete _ ->
+      EcEnv.Mod.by_mpath_opt fct env
+      |> omap (fun (me, _) -> me.me_params)
+    | `Local id ->
+      List.opick (function
+        | Binding (x, GTmodty (mty, _)) when EcIdent.id_equal x id ->
+          Some mty.mt_params
+        | _ -> None) to_gen.tg_binds in
+
+  let check1 (param : (EcIdent.t * module_type) option) (arg : mpath) =
+    if EcPath.is_concrete arg then
+      match param with
+      | Some (_, aty) ->
+        let sig_ = EcEnv.ModTy.sig_of_mt env aty in
+        List.iter (fun (Tys_function fs) ->
+          let tidx = generalize_extra_idx to_gen (funsig_fv Mid.empty fs) in
+          let xp = xpath arg fs.fs_name in
+          let aidx = ids_of_tindex (EcSubst.xfext_proc to_gen.tg_subst xp) in
+          if not (List.equal EcIdent.id_equal tidx aidx) then
+            let id =
+              List.find
+                (fun x -> not (List.mem x tidx) || not (List.mem x aidx))
+                idxs in
+            hierror "%a cannot be applied to %a: the procedure %a \
+                     depends on the declared index %s, the procedure %s \
+                     of the module type %a %s"
+              pp_mod fct pp_mod arg (EcPrinting.pp_funname ppe) xp
+              (EcIdent.name id) fs.fs_name
+              (EcPrinting.pp_modtype1 ppe) aty
+              (if List.mem id tidx then "too" else "does not"))
+          sig_.mis_body
+
+      | None ->
+        let key =
+          match arg.m_top with
+          | `Concrete (p, sub) -> mpath_crt p [] sub
+          | `Local _ -> assert false in
+        Sx.iter (fun xp ->
+          if EcPath.m_equal xp.x_top key then
+            let aidx = ids_of_tindex (EcSubst.xfext_proc to_gen.tg_subst xp) in
+            hierror "%a cannot be applied to %a: the procedure %a \
+                     depends on the declared index %s through its body"
+              pp_mod fct pp_mod arg (EcPrinting.pp_funname ppe) xp
+              (EcIdent.name (List.hd aidx)))
+          to_gen.tg_bodyidx in
+
+  if not (List.is_empty mp.m_args) && not (List.is_empty idxs) then
+    let params =
+      match params with
+      | None -> List.map (fun _ -> None) mp.m_args
+      | Some params ->
+        List.map Option.some (fst (List.takedrop (List.length mp.m_args) params)) in
+    if List.length params = List.length mp.m_args then
+      List.iter2 check1 params mp.m_args
+
+(* Check the functor applications of a generalized item. *)
+let check_mod_apps (to_gen : to_gen) (item : theory_item_r) =
+  if not (List.is_empty to_gen.tg_params.idxvars) then
+    let aenv =
+      mkaenv ~app:(check_mod_app to_gen)
+        to_gen.tg_env.sc_env (fun _ -> ()) in
+    match item with
+    | Th_module me        -> on_module aenv me.tme_expr
+    | Th_axiom (_, ax)    -> on_axiom aenv ax
+    | Th_operator (_, op) -> on_opdecl aenv op
+    | Th_modtype (_, ms)  -> on_modsig aenv ms.tms_sig
+    | _ -> ()
 
 let generalize_export to_gen (p,lc) =
   if lc = `Local || to_clear to_gen (`Th p) then to_gen, None
@@ -1748,11 +2017,8 @@ let check_modtype scenv prefix name ms =
   match ms.tms_loca with
   | `Local -> check_section scenv from
   | `Global ->
-    if scenv.sc_insec then begin
-      on_modsig (aenv_of scenv (cb scenv from cd_glob)) ms.tms_sig;
-      check_declared_idx scenv.sc_env
-        (EcEnv.declared_indices scenv.sc_env) (snd from) (modsig_fv ms.tms_sig)
-    end
+    if scenv.sc_insec then
+      on_modsig (aenv_of scenv (cb scenv from cd_glob)) ms.tms_sig
 
 
 let check_module scenv prefix tme =
@@ -1774,8 +2040,9 @@ let check_module scenv prefix tme =
           d_tc    = [`Global];
         } in
       on_module (aenv_of scenv (cb scenv from cd)) me;
-      check_declared_idx scenv.sc_env
-        (EcEnv.declared_indices scenv.sc_env) (snd from) (module_fv Mid.empty me)
+      check_globals scenv.sc_env
+        (EcEnv.declared_indices scenv.sc_env) (snd from |> function
+          | `Module mp -> mp | _ -> assert false) [] me
     end
   | `Declare -> (* Should be SC_decl_mod ... *)
     assert false
@@ -1920,6 +2187,8 @@ let rec generalize_th_item (to_gen : to_gen) (prefix : path) (th_item : theory_i
     | Th_alias _         -> (to_gen, None) (* FIXME:ALIAS *)
   in
 
+  oiter (check_mod_apps to_gen) item;
+
   let scenv =
     item |> Option.fold ~none:to_gen.tg_env ~some:(fun item ->
       let item = { ti_import = th_item.ti_import; ti_item = item; } in
@@ -1959,6 +2228,7 @@ and generalize_ctheory
 and generalize_lc_item (genenv : to_gen) (prefix : path) (item : sc_item) =
   match item with
   | SC_decl_mod (id, modty) ->
+    check_declared_mod genenv.tg_env.sc_env genenv.tg_params.idxvars id modty;
     add_declared_mod genenv id modty
   | SC_decl_idx id ->
     add_declared_idx genenv id
@@ -1978,7 +2248,8 @@ let genenv_of_scenv (scenv : scenv) : to_gen =
   ; tg_params = { idxvars = []; tyvars = [] }
   ; tg_binds  = []
   ; tg_subst  = EcSubst.empty
-  ; tg_clear  = empty_locals }
+  ; tg_clear  = empty_locals
+  ; tg_bodyidx = Sx.empty }
 
 let generalize_lc_items scenv  =
   let togen =
@@ -2070,6 +2341,7 @@ let add_decl_mod id mt scenv =
     } in
     let from = `Declare, `Module (mpath_abs id []) in
     on_mty_mr (aenv_of scenv (cb scenv from cd)) mt;
+    check_declared_mod scenv.sc_env (EcEnv.declared_indices scenv.sc_env) id mt;
     { scenv with
       sc_env = EcEnv.Mod.declare_local id mt scenv.sc_env;
       sc_items = SC_decl_mod (id, mt) :: scenv.sc_items }
