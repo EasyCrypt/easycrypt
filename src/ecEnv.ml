@@ -1774,11 +1774,18 @@ module Fun = struct
   let by_xpath_opt (p : EcPath.xpath) (env : env) =
     try_lf (fun () -> by_xpath p env)
 
-  (* Instantiate the index parameters of a procedure.  No procedure has
-     index parameters yet: the instantiation is always empty. *)
+  (* Instantiate the index parameters of a procedure: in its signature,
+     in the types of its local variables and in its body.  The result
+     has no index parameter. *)
   let instantiate (idx : EcAst.tindex list) (fun_ : function_) =
-    assert (List.is_empty idx && List.is_empty fun_.f_sig.fs_iparams);
-    fun_
+    let iparams = fun_.f_sig.fs_iparams in
+    if List.is_empty iparams && List.is_empty idx then fun_ else begin
+      if List.compare_lengths iparams idx <> 0 then
+        raise (LookupFailure (`QSymbol ([], fun_.f_name)));
+      let s = EcSubst.add_idxvars EcSubst.empty iparams idx in
+      let fun_ = EcSubst.subst_function s fun_ in
+      { fun_ with f_sig = { fun_.f_sig with fs_iparams = [] } }
+    end
 
   let by_xfun (xf : EcAst.xfun) (env : env) =
     instantiate xf.xf_idx (by_xpath xf.xf_path env)

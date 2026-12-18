@@ -1565,6 +1565,9 @@ module Op = struct
     let f  = EcTyping.trans_gamepath (env scope) op.ppo_target  in
     let sig_, body =
       let f = EcEnv.Fun.by_xpath f (env scope) in
+      (* The operator would need the index parameters of the procedure. *)
+      if not (List.is_empty f.f_sig.fs_iparams) then
+        raise Sem.SemNotSupported;
       let body =
         match f.f_def with
         | FBdef body -> body

@@ -136,6 +136,10 @@ and pidxannot =
   | IXunamed of pindex list
   | IXnamed  of (psymbol * pindex) list
 
+(* A procedure, with an optional instantiation of its index
+   parameters: [M.f] or [M.f[:n + 1]]. *)
+type pgamexfun = pgamepath * pidxannot located option
+
 type ptyannot_r =
   (* Explicit indices first, then explicit types. Either side may be
      empty; when both are empty, no instantiation was provided. The
@@ -226,7 +230,7 @@ and pinstr_r =
   | PSident  of psymbol
   | PSasgn   of plvalue * pexpr
   | PSrnd    of plvalue * pexpr
-  | PScall   of plvalue option * pgamepath * (pexpr list) located
+  | PScall   of plvalue option * pgamexfun * (pexpr list) located
   | PSif     of pscond * pscond list * pstmt
   | PSwhile  of pscond
   | PSmatch  of pexpr * psmatch
@@ -373,6 +377,7 @@ and fun_params = (osymbol * pty) list
 
 and pfunction_decl = {
   pfd_name     : psymbol;
+  pfd_idxvars  : psymbol list;   (* index parameters: [proc f {n} ...] *)
   pfd_tyargs   : fun_params;
   pfd_tyresult : pty;
   pfd_uses     : pmod_restr_el;
