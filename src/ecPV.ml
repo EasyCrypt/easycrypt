@@ -1009,8 +1009,8 @@ module Mpv2 = struct
       List.fold_left2 do1 local ids1 ids2
     with _ -> raise EqObsInError
 
-  (* [rigid x]: [x] is a free local (an index variable) that has the
-     same value on both sides. *)
+  (* [rigid x]: [x] is a free local (an index variable, a variable of
+     the hypotheses) that has the same value on both sides. *)
   let needed_eq ?(rigid = fun _ -> false) env f =
     let ml, mr = f.ml, f.mr in
 
