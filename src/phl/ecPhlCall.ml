@@ -35,15 +35,15 @@ let compute_hoare_call_post
   (hyps     : LDecl.hyps)
   (m        : memory)
   (contract : form * exnpost)
-  (call     : lvalue option * EcPath.xpath * expr list)
+  (call     : lvalue option * EcAst.xfun * expr list)
   (post     : exnpost)
 =
   let env = LDecl.toenv hyps in
 
   let (fpre, fpost) = contract in
   let (lvalue, funname, funargs) = call in
-  let funsig = (Fun.by_xpath funname env).f_sig in
-  let modi  = f_write env funname in
+  let funsig = (Fun.by_xfun funname env).f_sig in
+  let modi  = f_write env funname.xf_path in
 
   let { main = fpost; exnmap = fepost; } = fpost in
   let { main = post ; exnmap =  epost; } =  post in
@@ -80,8 +80,8 @@ let compute_equiv_call_post
    ((ml, mr) : memory * memory)
    (contract : form * form)
   ?(mods     : EcPV.PV.t * EcPV.PV.t = (EcPV.PV.empty, EcPV.PV.empty))
-   (call_l   : lvalue option * EcPath.xpath * expr list)
-   (call_r   : lvalue option * EcPath.xpath * expr list)
+   (call_l   : lvalue option * EcAst.xfun * expr list)
+   (call_r   : lvalue option * EcAst.xfun * expr list)
    (post     : form)
 =
   let env = LDecl.toenv hyps in
@@ -90,11 +90,11 @@ let compute_equiv_call_post
   let (lpl, fl, argsl) = call_l in
   let (lpr, fr, argsr) = call_r in
 
-  let modil = EcPV.PV.union (fst mods) (f_write env fl) in
-  let modir = EcPV.PV.union (snd mods) (f_write env fr) in
+  let modil = EcPV.PV.union (fst mods) (f_write env fl.xf_path) in
+  let modir = EcPV.PV.union (snd mods) (f_write env fr.xf_path) in
 
-  let fsigl = (Fun.by_xpath fl env).f_sig in
-  let fsigr = (Fun.by_xpath fr env).f_sig in
+  let fsigl = (Fun.by_xfun fl env).f_sig in
+  let fsigr = (Fun.by_xfun fr env).f_sig in
 
   let vresl = LDecl.fresh_id hyps "result_L" in
   let vresr = LDecl.fresh_id hyps "result_R" in
@@ -138,7 +138,7 @@ let compute_equiv1_call_post
    (side     : side)
    ((ml, mr) : memory * memory)
    (contract : form * form)
-   (call     : lvalue option * EcPath.xpath * expr list)
+   (call     : lvalue option * EcAst.xfun * expr list)
    (post     : form)
 =
   let env = LDecl.toenv hyps in
@@ -157,7 +157,7 @@ let compute_equiv1_call_post
   let ss_inv_generalize_other_side inv = sideif side
     (ss_inv_generalize_right inv mr) (ss_inv_generalize_left inv ml) in
 
-  let fsig  = (Fun.by_xpath fname env).f_sig in
+  let fsig  = (Fun.by_xfun fname env).f_sig in
   let vres  = LDecl.fresh_id hyps "result" in
   let fres  = { ml; mr; inv = f_local vres fsig.fs_ret; } in
 
@@ -173,7 +173,7 @@ let compute_equiv1_call_post
   let fpre  = ss_inv_generalize_other_side { m = me; inv = fpre ; } in
   let fpre  = (ts_inv_rebind fpre ml mr).inv in
 
-  let modi  = f_write env fname in
+  let modi  = f_write env fname.xf_path in
   let post  = f_imp_simpl fpost post in
   let post  = generalize_mod_side env modi { ml; mr; inv = post } in
   let post  = (ts_inv_rebind post ml mr).inv in
@@ -306,7 +306,7 @@ let t_bdhoare_call fpre fpost opt_bd tc =
   let bhs = tc1_as_bdhoareS tc in
   let (lp,f,args),s = tc1_last_call tc bhs.bhs_s in
   let m =  fpre.m in
-  let fsig = (Fun.by_xpath f env).f_sig in
+  let fsig = (Fun.by_xfun f env).f_sig in
   let bhs_bd = ss_inv_rebind (bhs_bd bhs) m in
   let bhs_po = ss_inv_rebind (bhs_po bhs) m in
   let bhs_pr = ss_inv_rebind (bhs_pr bhs) m in
@@ -338,7 +338,7 @@ let t_bdhoare_call fpre fpost opt_bd tc =
   let fres = {m;inv=f_local vres fsig.fs_ret} in
   let post = wp_asgn_call env lp fres bhs_po in
   let fpost = map_ss_inv2 (PVM.subst1 env pvres m) fres fpost in
-  let modi = f_write env f in
+  let modi = f_write env f.xf_path in
   let post =
     match bhs.bhs_cmp with
     | FHle -> map_ss_inv2 f_imp_simpl   post fpost
@@ -443,8 +443,8 @@ let call_error env tc f1 f2 =
       Format.fprintf fmt
         "call cannot be used with a lemma referring to `%a': \
          the last statement is a call to `%a'"
-        (EcPrinting.pp_funname ppe) f1
-        (EcPrinting.pp_funname ppe) f2)
+        (EcPrinting.pp_xfun ppe) f1
+        (EcPrinting.pp_xfun ppe) f2)
 
 let t_call side ax tc =
   let env   = FApi.tc1_env  tc in
@@ -453,36 +453,36 @@ let t_call side ax tc =
   match ax.f_node, concl.f_node with
   | FhoareF hf, FhoareS hs ->
       let (_, f, _), _ = tc1_last_call tc hs.hs_s in
-      if not (EcEnv.NormMp.x_equal env hf.hf_f f) then
+      if not (EcReduction.EqTest.for_xf env hf.hf_f f) then
         call_error env tc hf.hf_f f;
       t_hoare_call (hf_pr hf) (hf_po hf) tc
 
   | FeHoareF hf, FeHoareS hs ->
       let (_, f, _), _ = tc1_last_call tc hs.ehs_s in
-      if not (EcEnv.NormMp.x_equal env hf.ehf_f f) then
+      if not (EcReduction.EqTest.for_xf env hf.ehf_f f) then
         call_error env tc hf.ehf_f f;
       t_ehoare_call (ehf_pr hf) (ehf_po hf) tc
 
   | FbdHoareF hf, FbdHoareS hs ->
       let (_, f, _), _ = tc1_last_call tc hs.bhs_s in
-      if not (EcEnv.NormMp.x_equal env hf.bhf_f f) then
+      if not (EcReduction.EqTest.for_xf env hf.bhf_f f) then
         call_error env tc hf.bhf_f f;
       t_bdhoare_call (bhf_pr hf) (bhf_po hf) None tc
 
   | FequivF ef, FequivS es ->
       let (_, fl, _), _ = tc1_last_call tc es.es_sl in
       let (_, fr, _), _ = tc1_last_call tc es.es_sr in
-      if not (EcEnv.NormMp.x_equal env ef.ef_fl fl) ||
-         not (EcEnv.NormMp.x_equal env ef.ef_fr fr) then
+      if not (EcReduction.EqTest.for_xf env ef.ef_fl fl) ||
+         not (EcReduction.EqTest.for_xf env ef.ef_fr fr) then
         tc_error_lazy !!tc (fun fmt ->
           let ppe = EcPrinting.PPEnv.ofenv env in
             Format.fprintf fmt
               "call cannot be used with a lemma referring to `%a/%a': \
                the last statement is a call to `%a/%a'"
-              (EcPrinting.pp_funname ppe) ef.ef_fl
-              (EcPrinting.pp_funname ppe) ef.ef_fr
-              (EcPrinting.pp_funname ppe) fl
-              (EcPrinting.pp_funname ppe) fr);
+              (EcPrinting.pp_xfun ppe) ef.ef_fl
+              (EcPrinting.pp_xfun ppe) ef.ef_fr
+              (EcPrinting.pp_xfun ppe) fl
+              (EcPrinting.pp_xfun ppe) fr);
       t_equiv_call (ef_pr ef) (ef_po ef) tc
 
   | FbdHoareF hf, FequivS _ ->
@@ -498,10 +498,10 @@ let t_call side ax tc =
 (* -------------------------------------------------------------------- *)
 let mk_inv_spec (_pf : proofenv) env inv fl fr =
   let ml, mr = inv.ml, inv.mr in
-  match NormMp.is_abstract_fun fl env with
+  match NormMp.is_abstract_fun fl.xf_path env with
   | true ->
     let (topl, _, _, sigl),
-      (topr, _, _  , sigr) = EcLowPhlGoal.abstract_info2 env fl fr in
+      (topr, _, _  , sigr) = EcLowPhlGoal.abstract_info2 env fl.xf_path fr.xf_path in
     let eqglob = ts_inv_eqglob topl ml topr mr in
     let lpre = [eqglob;inv] in
     let eq_params =
@@ -514,8 +514,8 @@ let mk_inv_spec (_pf : proofenv) env inv fl fr =
       f_equivF pre fl fr post
 
   | false ->
-      let defl = EcEnv.Fun.by_xpath fl env in
-      let defr = EcEnv.Fun.by_xpath fr env in
+      let defl = EcEnv.Fun.by_xfun fl env in
+      let defr = EcEnv.Fun.by_xfun fr env in
       let sigl, sigr = defl.f_sig, defr.f_sig in
 
       let error s tl tr =
@@ -670,8 +670,10 @@ let process_call (side, info) tc =
         let bad2 = ss_inv_generalize_as_right bad ml mr in
         let invP = ts_inv_rebind invP ml mr in
         let invQ = ts_inv_rebind invQ ml mr in
-        let (topl,fl,_,sigl),
-            (topr,fr,_  ,sigr) = EcLowPhlGoal.abstract_info2 env fl fr in
+        let (topl,nfl,_,sigl),
+            (topr,nfr,_ ,sigr) = EcLowPhlGoal.abstract_info2 env fl.xf_path fr.xf_path in
+        let fl = { fl with xf_path = nfl } in
+        let fr = { fr with xf_path = nfr } in
         let eqglob = ts_inv_eqglob topl ml topr mr in
         let lpre = [eqglob;invP] in
         let eq_params =
@@ -817,7 +819,7 @@ let process_call_concave (fc, info) tc =
     match ax.f_node, concl.f_node with
     | FeHoareF hf, FeHoareS hs ->
       let (_, f, _), _ = tc1_last_call tc hs.ehs_s in
-      if not (EcEnv.NormMp.x_equal env hf.ehf_f f) then
+      if not (EcReduction.EqTest.for_xf env hf.ehf_f f) then
         call_error env tc hf.ehf_f f;
       t_ehoare_call_concave fc (ehf_pr hf) (ehf_po hf) tc
     | _, _ -> tc_error !!tc "call: invalid goal shape" in

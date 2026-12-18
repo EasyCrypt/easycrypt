@@ -141,7 +141,7 @@ let process_exists_intro ~(elim : bool) fs tc =
   else tc
 
 (* -------------------------------------------------------------------- *)
-type call = EcModules.lvalue option * EcPath.xpath * EcTypes.expr list
+type call = EcModules.lvalue option * EcAst.xfun * EcTypes.expr list
 
 type calls = [
   | `Single of call
@@ -184,14 +184,14 @@ let check_contract_type
             EcSymbols.pp_qsymbol name
         )
     in
-    if not (EcReduction.EqTest.for_xp env funname cttfname) then begin
+    if not (EcReduction.EqTest.for_xf env funname cttfname) then begin
       tc_error_lazy ?loc pe (fun fmt ->
         let ppe = EcPrinting.PPEnv.ofenv env in
         Format.fprintf fmt
           "contract %a should be for the procedure %a, not %a"
           EcSymbols.pp_qsymbol name
-          (EcPrinting.pp_funname ppe) funname
-          (EcPrinting.pp_funname ppe) cttfname
+          (EcPrinting.pp_xfun ppe) funname
+          (EcPrinting.pp_xfun ppe) cttfname
       )
     end;
   end
@@ -208,15 +208,15 @@ let check_contract_type
         )
     in
     List.iter (fun (f, ef_f, side) ->
-      if not (EcReduction.EqTest.for_xp env f ef_f) then begin
+      if not (EcReduction.EqTest.for_xf env f ef_f) then begin
         tc_error_lazy ?loc pe (fun fmt ->
           let ppe = EcPrinting.PPEnv.ofenv env in
           Format.fprintf fmt
             "%s-side of contract %a should be for the procedure %a, not %a"
             side
             EcSymbols.pp_qsymbol name
-            (EcPrinting.pp_funname ppe) f
-            (EcPrinting.pp_funname ppe) ef_f
+            (EcPrinting.pp_xfun ppe) f
+            (EcPrinting.pp_xfun ppe) ef_f
         )
       end
     ) [(fl, contract.ef_fl, "left"); (fr, contract.ef_fr, "right")]
@@ -345,7 +345,7 @@ let t_ecall_hoare_fwd ((cttpt, ctt) : (proofterm * form)) (tc : tcenv1) =
 
   let seqf_frame =
     let wr = lvalue |> omap (EcPV.lp_write env) |> odfl EcPV.PV.empty in
-    let wr = EcPV.f_write_r env wr funname in
+    let wr = EcPV.f_write_r env wr funname.xf_path in
     let inv =
       filter_topand_form
         (fun f ->

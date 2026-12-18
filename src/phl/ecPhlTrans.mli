@@ -27,7 +27,7 @@ val t_equivS_trans :
   -> EcCoreGoal.FApi.backward
 
 val t_equivF_trans :
-     EcPath.xpath
+     EcAst.xfun
   -> EcAst.ts_inv * EcAst.ts_inv
   -> EcAst.ts_inv * EcAst.ts_inv
   -> EcCoreGoal.FApi.backward

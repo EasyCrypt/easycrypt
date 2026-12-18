@@ -413,8 +413,8 @@ let cond_equivF_notmod ?(mk_other=false) (tc : tcenv1) (cond : ts_inv) =
   let ef = tc1_as_equivF tc in
   let fl, fr = ef.ef_fl, ef.ef_fr in
   let (mprl,mprr),(mpol,mpor) = Fun.equivF_memenv ef.ef_ml ef.ef_mr fl fr env in
-  let fsigl = (Fun.by_xpath fl env).f_sig in
-  let fsigr = (Fun.by_xpath fr env).f_sig in
+  let fsigl = (Fun.by_xfun fl env).f_sig in
+  let fsigr = (Fun.by_xfun fr env).f_sig in
   let pvresl = pv_res and pvresr = pv_res in
   let vresl = LDecl.fresh_id hyps "result_L" in
   let vresr = LDecl.fresh_id hyps "result_R" in
@@ -424,7 +424,7 @@ let cond_equivF_notmod ?(mk_other=false) (tc : tcenv1) (cond : ts_inv) =
   assert (ml = cond.ml && mr = cond.mr);
   let s = PVM.add env pvresl ml fresl (PVM.add env pvresr mr fresr PVM.empty) in
   let cond = map_ts_inv1 (PVM.subst env s) cond in
-  let modil, modir = f_write env fl, f_write env fr in
+  let modil, modir = f_write env fl.xf_path, f_write env fr.xf_path in
   let cond, bdgr, bder = generalize_mod_right_ env modir cond in
   let cond, bdgl, bdel = generalize_mod_left_ env modil cond in
   let cond =
@@ -506,20 +506,20 @@ let cond_F_notmod_core
     ~(mk_other : bool)
     (env       : env)
     (hyps      : LDecl.hyps)
-    (f         : EcPath.xpath)
+    (f         : EcAst.xfun)
     (m         : memory)
     (pre       : ss_inv)
     (cond      : ss_inv)
 =
   let mpr,mpo = Fun.hoareF_memenv m f env in
-  let fsig = (Fun.by_xpath f env).f_sig in
+  let fsig = (Fun.by_xfun f env).f_sig in
   let pvres = pv_res in
   let vres = LDecl.fresh_id hyps "result" in
   let fres = f_local vres fsig.fs_ret in
   let m    = fst mpo in
   let s = PVM.add env pvres m fres PVM.empty in
   let cond = map_ss_inv1 (PVM.subst env s) cond in
-  let modi = f_write env f in
+  let modi = f_write env f.xf_path in
   let cond, bdg, bde = generalize_mod_ env modi cond in
   let cond = map_ss_inv1 (f_forall_simpl [(vres, GTty fsig.fs_ret)]) cond in
   assert (fst mpr = m);
@@ -694,11 +694,11 @@ let t_ehoareF_concave
   let fc = ss_inv_rebind fc hf.ehf_m in
   let f = hf.ehf_f in
   let mpr,mpo = Fun.hoareF_memenv hf.ehf_m f env in
-  let fsig = (Fun.by_xpath f env).f_sig in
+  let fsig = (Fun.by_xfun f env).f_sig in
   let m = fst mpo in
   assert (fst mpr = m && fst mpo = m);
   (* ensure that f only depend of notmod *)
-  let modi = f_write env f in
+  let modi = f_write env f.xf_path in
   let modi = PV.add env pv_res fsig.fs_ret modi in
   let fv = PV.fv env m fc.inv in
   let inter = PV.interdep env fv modi in
@@ -785,7 +785,7 @@ let t_ehoareF_conseq_nm (pre : ss_inv) (post : ss_inv) (tc : tcenv1) =
   let hf = tc1_as_ehoareF tc in
   let f = hf.ehf_f in
   let _mpr,mpo = Fun.hoareF_memenv hf.ehf_m f env in
-  let fsig = (Fun.by_xpath f env).f_sig in
+  let fsig = (Fun.by_xfun f env).f_sig in
   let _cond1, cond2 = conseq_econd (ehf_pr hf) (ehf_po hf) pre post in
 
   let pvres = pv_res in
@@ -795,7 +795,7 @@ let t_ehoareF_conseq_nm (pre : ss_inv) (post : ss_inv) (tc : tcenv1) =
   let s = PVM.add env pvres m fres PVM.empty in
   let cond = map_ss_inv1 (PVM.subst env s) cond2 in
 
-  let modi = f_write env f in
+  let modi = f_write env f.xf_path in
   let cond,_,_ = generalize_mod_ env modi cond in
   let cond = map_ss_inv1 (f_forall_simpl [(vres, GTty fsig.fs_ret)]) cond in
 
@@ -1222,7 +1222,7 @@ let transitivity_side_cond
  *   —————————————————————————————————————————————————
  *                  hoare[M1] P1 ==> Q1               *)
 let t_hoareF_conseq_equiv
-    (f2 : EcPath.xpath)
+    (f2 : EcAst.xfun)
     (p  : ts_inv)
     (q  : ts_inv)
     (p2 : ss_inv)
@@ -1246,7 +1246,7 @@ let t_hoareF_conseq_equiv
 (* bdHoareF via equivalence: same as hoareF but with bound transfer.
  *   cond1 additionally requires q m1 = p m2 (bound equality).        *)
 let t_bdHoareF_conseq_equiv
-    (f2  : EcPath.xpath)
+    (f2  : EcAst.xfun)
     (p   : ts_inv)
     (q   : ts_inv)
     (p2  : ss_inv)
@@ -1268,7 +1268,7 @@ let t_bdHoareF_conseq_equiv
  *   cond1: ∀m1, ∃m2, P1 m1 = -∞ ∨ (P m1 m2 ∧ P2 m2 ≤ P1 m1)
  *   cond2: ∀m1 m2, Q m1 m2 ⇒ Q1 m1 ≤ Q2 m2                        *)
 let t_ehoareF_conseq_equiv
-    (f2 : EcPath.xpath)
+    (f2 : EcAst.xfun)
     (p  : ts_inv)
     (q  : ts_inv)
     (p2 : ss_inv)

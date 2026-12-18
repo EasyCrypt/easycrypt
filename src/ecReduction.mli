@@ -24,6 +24,7 @@ module EqTest : sig
   val for_pv    : prog_var    eqntest
   val for_lv    : lvalue      eqntest
   val for_xp    : xpath       eqntest
+  val for_xf    : xfun        eqntest
   val for_mp    : mpath       eqntest
   val for_instr : instr       eqantest
   val for_stmt  : stmt        eqantest

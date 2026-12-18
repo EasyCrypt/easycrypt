@@ -287,10 +287,10 @@ let t_eager_fun_def_r tc =
   let env = FApi.tc1_env tc in
   let eg = tc1_as_eagerF tc in
 
-  let fl, fr = (NormMp.norm_xfun env eg.eg_fl, NormMp.norm_xfun env eg.eg_fr) in
+  let fl, fr = (NormMp.norm_xf env eg.eg_fl, NormMp.norm_xf env eg.eg_fr) in
 
-  EcPhlFun.check_concrete !!tc env fl;
-  EcPhlFun.check_concrete !!tc env fr;
+  EcPhlFun.check_concrete !!tc env fl.xf_path;
+  EcPhlFun.check_concrete !!tc env fr.xf_path;
 
   let memenvl, (fsigl, fdefl), memenvr, (fsigr, fdefr), env =
     Fun.equivS eg.eg_ml eg.eg_mr fl fr env
@@ -351,7 +351,7 @@ let t_eager_fun_abs_r i tc =
      unrestricted abstract [A] may read/write any concrete global, so writing to
      a concrete global that [A] is allowed to touch is unsound. *)
   let (topl, _, _, _), (topr, _, _, _) =
-    abstract_info2 env fl fr in
+    abstract_info2 env fl.xf_path fr.xf_path in
   let glob_a = PV.add_glob env topr (PV.add_glob env topl PV.empty) in
   let bad = PV.interdep env (s_write env s) glob_a in
   if not (PV.is_empty bad) then begin
@@ -363,9 +363,9 @@ let t_eager_fun_abs_r i tc =
           bad_s)
   end;
 
-  let pre, post, sg_e = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fl fr i in
-  let _, _, sg_f = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fr fr i in
-  let _, _, sg_g = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fl fl i in
+  let pre, post, sg_e = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fl.xf_path fr.xf_path i in
+  let _, _, sg_f = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fr.xf_path fr.xf_path i in
+  let _, _, sg_g = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fl.xf_path fl.xf_path i in
 
   let do_e og =
     let ef = destr_equivF og in
@@ -375,7 +375,7 @@ let t_eager_fun_abs_r i tc =
   let do_f og =
     let ef = destr_equivF og in
 
-    let eqMem = eq_on_fun env i.ml i.mr ef.ef_fr in
+    let eqMem = eq_on_fun env i.ml i.mr ef.ef_fr.xf_path in
     f_equivF (map_ts_inv2 f_and eqMem (ef_pr ef)) ef.ef_fl ef.ef_fl (ef_po ef)
   in
 

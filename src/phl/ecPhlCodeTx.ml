@@ -103,7 +103,7 @@ let alias_stmt env id (pf, _) me i =
     let (me, pv) = dopv ty in
     (me, [i_rnd (LvVar (pv, ty), e); i_asgn (lv, e_var pv ty)])
   | Scall (Some lv, f, args) ->
-    let ty       = (EcEnv.Fun.by_xpath f env).f_sig.fs_ret in
+    let ty       = (EcEnv.Fun.by_xfun f env).f_sig.fs_ret in
     let (me, pv) = dopv ty in
     (me, [i_call (Some (LvVar (pv, ty)), f ,args); i_asgn (lv, e_var pv ty)])
   | _ ->

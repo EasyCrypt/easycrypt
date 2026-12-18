@@ -111,6 +111,11 @@ module Fun : sig
   val by_xpath    : xpath -> env -> t
   val by_xpath_opt: xpath -> env -> t option
   val lookup      : qsymbol -> env -> xpath * t
+
+  (* The procedure, with its index parameters instantiated. *)
+  val instantiate : EcAst.tindex list -> t -> t
+  val by_xfun     : EcAst.xfun -> env -> t
+  val by_xfun_opt : EcAst.xfun -> env -> t option
   val lookup_opt  : qsymbol -> env -> (xpath * t) option
   val lookup_path : qsymbol -> env -> xpath
 
@@ -121,15 +126,15 @@ module Fun : sig
   val add   : xpath -> env -> env
 
   (* ------------------------------------------------------------------ *)
-  val prF_memenv : memory -> xpath -> env -> memenv
+  val prF_memenv : memory -> EcAst.xfun -> env -> memenv
 
-  val prF : memory -> xpath -> env -> env
+  val prF : memory -> EcAst.xfun -> env -> env
 
-  val hoareF_memenv : memory -> xpath -> env -> memenv * memenv
+  val hoareF_memenv : memory -> EcAst.xfun -> env -> memenv * memenv
 
-  val hoareF : memory -> xpath -> env -> env * env
+  val hoareF : memory -> EcAst.xfun -> env -> env * env
 
-  val hoareS : memory -> xpath -> env -> memenv * (funsig * function_def) * env
+  val hoareS : memory -> EcAst.xfun -> env -> memenv * (funsig * function_def) * env
 
   val actmem_body :  memory -> function_ -> (funsig * function_def) * memenv
   val actmem_post :  memory -> function_ -> memenv
@@ -138,12 +143,12 @@ module Fun : sig
 
   val inv_memenv1 : memory -> env -> env
 
-  val equivF_memenv : memory -> memory -> xpath -> xpath -> env ->
+  val equivF_memenv : memory -> memory -> EcAst.xfun -> EcAst.xfun -> env ->
     (memenv * memenv) * (memenv * memenv)
 
-  val equivF : memory -> memory -> xpath -> xpath -> env -> env * env
+  val equivF : memory -> memory -> EcAst.xfun -> EcAst.xfun -> env -> env * env
 
-  val equivS : memory -> memory -> xpath -> xpath -> env ->
+  val equivS : memory -> memory -> EcAst.xfun -> EcAst.xfun -> env ->
     memenv * (funsig * function_def) * memenv * (funsig * function_def) * env
 end
 
@@ -271,6 +276,7 @@ val use_union : use -> use -> use
 module NormMp : sig
   val norm_mpath    : env -> mpath -> mpath
   val norm_xfun     : env -> xpath -> xpath
+  val norm_xf       : env -> EcAst.xfun -> EcAst.xfun
   val norm_pvar     : env -> EcTypes.prog_var -> EcTypes.prog_var
   val mod_use       : env -> mpath -> use
   val fun_use       : env -> xpath -> use
@@ -570,8 +576,8 @@ module LDecl : sig
   val push_active_ss  : memenv -> hyps -> hyps
   val push_active_ts  : memenv -> memenv -> hyps -> hyps
 
-  val hoareF : memory -> xpath -> hyps -> hyps * hyps
-  val equivF : memory -> memory -> xpath -> xpath -> hyps -> hyps * hyps
+  val hoareF : memory -> EcAst.xfun -> hyps -> hyps * hyps
+  val equivF : memory -> memory -> EcAst.xfun -> EcAst.xfun -> hyps -> hyps * hyps
 
   val inv_memenv  : memory -> memory -> hyps -> hyps
   val inv_memenv1 : memory -> hyps -> hyps

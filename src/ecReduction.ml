@@ -98,6 +98,10 @@ module EqTest_base = struct
        EcPath.x_equal p1 p2)
 
   (* ------------------------------------------------------------------ *)
+  let for_xf env ~norm (f1 : xfun) (f2 : xfun) =
+    for_xp env ~norm f1.xf_path f2.xf_path && xf_idx_equal f1 f2
+
+  (* ------------------------------------------------------------------ *)
   let for_mp env ~norm p1 p2 =
      EcPath.m_equal p1 p2 || (norm &&
        let p1 = NormMp.norm_mpath env p1 in
@@ -224,7 +228,7 @@ end) = struct
 
     | Scall (lv1, f1, e1), Scall (lv2, f2, e2) ->
         oall2 (for_lv env ~norm) lv1 lv2
-          && for_xp env ~norm f1 f2
+          && for_xf env ~norm f1 f2
           && List.all2 (for_expr env alpha ~norm) e1 e2
 
     | Sif (a1, b1, c1), Sif(a2, b2, c2) ->
@@ -426,6 +430,7 @@ module EqTest_i = struct
   (* ------------------------------------------------------------------ *)
   let for_pv    = fun env ?(norm = true) -> for_pv    env ~norm
   let for_xp    = fun env ?(norm = true) -> for_xp    env ~norm
+  let for_xf    = fun env ?(norm = true) -> for_xf    env ~norm
   let for_mp    = fun env ?(norm = true) -> for_mp    env ~norm
   let for_instr = fun env ?(norm = true) -> for_instr env Mid.empty ~norm
   let for_stmt  = fun env ?(norm = true) -> for_stmt  env Mid.empty ~norm
@@ -527,8 +532,8 @@ let is_alpha_eq ?(subst=Fsubst.f_subst_id) hyps f1 f2 =
     ensure (EcIdent.id_equal m1 m2) in
 
   let check_xp env subst xp1 xp2 =
-    let xp2 = Fsubst.x_subst subst xp2 in
-    ensure (EqTest_i.for_xp env xp1 xp2) in
+    let xp2 = Fsubst.xf_subst subst xp2 in
+    ensure (EqTest_i.for_xf env xp1 xp2) in
 
   let check_s env s s1 s2 =
     let s2 = Fsubst.s_subst s s2 in
@@ -1435,34 +1440,34 @@ let rec simplify ri env f =
   let f = whnf ri env f in
   match f.f_node with
   | FhoareF hf when ri.ri.modpath ->
-      let hf_f = EcEnv.NormMp.norm_xfun env hf.hf_f in
+      let hf_f = EcEnv.NormMp.norm_xf env hf.hf_f in
       f_map (fun ty -> ty) (simplify ri env)
       (f_hoareF (hf_pr hf) hf_f (hf_po hf))
 
   | FeHoareF hf when ri.ri.modpath ->
-      let ehf_f = EcEnv.NormMp.norm_xfun env hf.ehf_f in
+      let ehf_f = EcEnv.NormMp.norm_xf env hf.ehf_f in
       f_map (fun ty -> ty) (simplify ri env)
       (f_eHoareF (ehf_pr hf) ehf_f (ehf_po hf))
 
   | FbdHoareF hf when ri.ri.modpath ->
-      let bhf_f = EcEnv.NormMp.norm_xfun env hf.bhf_f in
+      let bhf_f = EcEnv.NormMp.norm_xf env hf.bhf_f in
       f_map (fun ty -> ty) (simplify ri env)
       (f_bdHoareF (bhf_pr hf) bhf_f (bhf_po hf) hf.bhf_cmp (bhf_bd hf))
 
   | FequivF ef when ri.ri.modpath ->
-      let ef_fl = EcEnv.NormMp.norm_xfun env ef.ef_fl in
-      let ef_fr = EcEnv.NormMp.norm_xfun env ef.ef_fr in
+      let ef_fl = EcEnv.NormMp.norm_xf env ef.ef_fl in
+      let ef_fr = EcEnv.NormMp.norm_xf env ef.ef_fr in
       f_map (fun ty -> ty) (simplify ri env)
       (f_equivF (ef_pr ef) ef_fl ef_fr (ef_po ef))
 
   | FeagerF eg when ri.ri.modpath ->
-      let eg_fl = EcEnv.NormMp.norm_xfun env eg.eg_fl in
-      let eg_fr = EcEnv.NormMp.norm_xfun env eg.eg_fr in
+      let eg_fl = EcEnv.NormMp.norm_xf env eg.eg_fl in
+      let eg_fr = EcEnv.NormMp.norm_xf env eg.eg_fr in
       f_map (fun ty -> ty) (simplify ri env)
       (f_eagerF (eg_pr eg) eg.eg_sl eg_fl eg_fr eg.eg_sr (eg_po eg))
 
   | Fpr pr when ri.ri.modpath ->
-      let pr_fun = EcEnv.NormMp.norm_xfun env pr.pr_fun in
+      let pr_fun = EcEnv.NormMp.norm_xf env pr.pr_fun in
       f_map (fun ty -> ty) (simplify ri env) (f_pr_r { pr with pr_fun })
 
   | Fquant (q, bd, f) ->
@@ -1680,7 +1685,7 @@ let rec conv ri env f1 f2 stk =
 
   | FhoareF hf1, FhoareF hf2
       when
-        EqTest_i.for_xp env hf1.hf_f hf2.hf_f
+        EqTest_i.for_xf env hf1.hf_f hf2.hf_f
         && POE.forall2 (fun _ _ -> true) (hf_po hf1).hsi_inv (hf_po hf2).hsi_inv
     ->
       let pr2 = (ss_inv_rebind (hf_pr hf2) hf1.hf_m).inv in
@@ -1710,7 +1715,7 @@ let rec conv ri env f1 f2 stk =
     | exception NotConv -> force_head ri env f1 f2 stk
     end
 
-  | FeHoareF hf1, FeHoareF hf2 when EqTest_i.for_xp env hf1.ehf_f hf2.ehf_f ->
+  | FeHoareF hf1, FeHoareF hf2 when EqTest_i.for_xf env hf1.ehf_f hf2.ehf_f ->
     let pr2 = (ss_inv_rebind (ehf_pr hf2) hf1.ehf_m).inv in
     let po2 = (ss_inv_rebind (ehf_po hf2) hf1.ehf_m).inv in
     conv ri env (ehf_pr hf1).inv pr2 (zhl f1 [(ehf_po hf1).inv] [po2] stk)
@@ -1726,7 +1731,7 @@ let rec conv ri env f1 f2 stk =
     end
 
   | FbdHoareF hf1, FbdHoareF hf2
-      when EqTest_i.for_xp env hf1.bhf_f hf2.bhf_f && hf1.bhf_cmp = hf2.bhf_cmp  ->
+      when EqTest_i.for_xf env hf1.bhf_f hf2.bhf_f && hf1.bhf_cmp = hf2.bhf_cmp  ->
     let pr2 = (ss_inv_rebind (bhf_pr hf2) hf1.bhf_m).inv in
     let po2 = (ss_inv_rebind (bhf_po hf2) hf1.bhf_m).inv in
     let bd2 = (ss_inv_rebind (bhf_bd hf2) hf1.bhf_m).inv in
@@ -1747,8 +1752,8 @@ let rec conv ri env f1 f2 stk =
     end
 
   | FequivF ef1, FequivF ef2
-      when EqTest_i.for_xp env ef1.ef_fl ef2.ef_fl
-        && EqTest_i.for_xp env ef1.ef_fr ef2.ef_fr ->
+      when EqTest_i.for_xf env ef1.ef_fl ef2.ef_fl
+        && EqTest_i.for_xf env ef1.ef_fr ef2.ef_fr ->
     let pr2 = (ts_inv_rebind (ef_pr ef2) ef1.ef_ml ef1.ef_mr).inv in
     let po2 = (ts_inv_rebind (ef_po ef2) ef1.ef_ml ef1.ef_mr).inv in
     conv ri env (ef_pr ef1).inv pr2 (zhl f1 [(ef_po ef1).inv] [po2] stk)
@@ -1765,8 +1770,8 @@ let rec conv ri env f1 f2 stk =
     end
 
   | FeagerF eg1, FeagerF eg2 ->
-    if    EqTest_i.for_xp env eg1.eg_fl eg2.eg_fl
-       && EqTest_i.for_xp env eg1.eg_fr eg2.eg_fr
+    if    EqTest_i.for_xf env eg1.eg_fl eg2.eg_fl
+       && EqTest_i.for_xf env eg1.eg_fr eg2.eg_fr
        && EqTest_i.for_stmt env eg1.eg_sl eg2.eg_sl
        && EqTest_i.for_stmt env eg1.eg_sr eg2.eg_sr then
       let pr2 = (ts_inv_rebind (eg_pr eg2) eg1.eg_ml eg1.eg_mr).inv in
@@ -1777,7 +1782,7 @@ let rec conv ri env f1 f2 stk =
 
   | Fpr pr1, Fpr pr2 ->
     if EcMemory.mem_equal pr1.pr_mem pr2.pr_mem &&
-         EqTest_i.for_xp env pr1.pr_fun pr2.pr_fun then
+         EqTest_i.for_xf env pr1.pr_fun pr2.pr_fun then
       let ev2 = (ss_inv_rebind pr2.pr_event pr1.pr_event.m).inv in
       conv ri env pr1.pr_args pr2.pr_args (zhl f1 [pr1.pr_event.inv] [ev2] stk)
     else
@@ -2170,6 +2175,7 @@ module EqTest = struct
   let for_pv    = fun env ?(norm = true) -> for_pv    env ~norm
   let for_lv    = fun env ?(norm = true) -> for_lv    env ~norm
   let for_xp    = fun env ?(norm = true) -> for_xp    env ~norm
+  let for_xf    = fun env ?(norm = true) -> for_xf    env ~norm
   let for_mp    = fun env ?(norm = true) -> for_mp    env ~norm
   let for_instr = fun env ?(alpha = Mid.empty) ?(norm = true) -> for_instr env alpha ~norm
   let for_stmt  = fun env ?(alpha = Mid.empty) ?(norm = true) -> for_stmt  env alpha ~norm

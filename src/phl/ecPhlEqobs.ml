@@ -234,6 +234,11 @@ and i_eqobs_in il ir sim local (eqo:Mpv2.t) =
     sim, add_eqs sim local (remove sim lvl lvr eqo) el er
 
   | Scall(lvl,fl,argsl), Scall(lvr,fr,argsr) ->
+    (* The specifications of procedures are keyed by their names:
+       instantiated procedures are not supported. *)
+    if not (List.is_empty fl.xf_idx && List.is_empty fr.xf_idx) then
+      raise EqObsInError;
+    let fl, fr = fl.xf_path, fr.xf_path in
     let eqo = oremove sim lvl lvr eqo in
     let env = sim.sim_env in
     let modl, modr = f_write env fl, f_write env fr in
@@ -386,7 +391,7 @@ let mk_inv_spec2 env inv (fl, fr, eqi, eqo) =
   let eq_res = ts_inv_eqres sigl.fs_ret ml sigr.fs_ret mr in
   let pre = map_ts_inv2 f_and eq_params (Mpv2.to_form_ts_inv eqi inv) in
   let post = map_ts_inv2 f_and eq_res (Mpv2.to_form_ts_inv eqo inv) in
-  f_equivF pre fl fr post
+  f_equivF pre (EcAst.xfun fl) (EcAst.xfun fr) post
 
 (* -------------------------------------------------------------------- *)
 let mk_inv_spec env inv (fl, fr, eqg) =
@@ -423,11 +428,15 @@ let t_eqobs_inF_r sim eqo tc =
   let sim = { sim with sim_env = env } in
   let ef = tc1_as_equivF tc in
   let sim, eqi =
-    try f_eqobs_in ef.ef_fl ef.ef_fr sim eqo
+    try
+      (* Specifications are keyed by procedure names: see [Scall]. *)
+      if not (List.is_empty ef.ef_fl.xf_idx && List.is_empty ef.ef_fr.xf_idx) then
+        raise EqObsInError;
+      f_eqobs_in ef.ef_fl.xf_path ef.ef_fr.xf_path sim eqo
     with EqObsInError -> tc_error !!tc "cannot apply sim ..." in
   let inv = sim.sim_inv in
   let sg = List.map (mk_inv_spec env inv) sim.needed_spec in
-  let concl' = mk_inv_spec2 env inv (ef.ef_fl, ef.ef_fr, eqi, eqo) in
+  let concl' = mk_inv_spec2 env inv (ef.ef_fl.xf_path, ef.ef_fr.xf_path, eqi, eqo) in
   if not (EcReduction.is_alpha_eq hyps concl concl') then
     tc_error !!tc "cannot apply sim for fun";
   FApi.xmutate1 tc `EqobsIn sg
@@ -561,9 +570,13 @@ let t_eqobs_inF_ (info : sim_info) (tc : tcenv1) =
 
   let sim = init_sim env spec inv in
   let _, eqi =
-    try f_eqobs_in fl fr sim eqo
+    try
+      (* Specifications are keyed by procedure names: see [Scall]. *)
+      if not (List.is_empty fl.xf_idx && List.is_empty fr.xf_idx) then
+        raise EqObsInError;
+      f_eqobs_in fl.xf_path fr.xf_path sim eqo
     with EqObsInError -> tc_error !!tc "not able to process" in
-  let ef' = destr_equivF (mk_inv_spec2 env inv (fl, fr, eqi, eqo)) in
+  let ef' = destr_equivF (mk_inv_spec2 env inv (fl.xf_path, fr.xf_path, eqi, eqo)) in
 
   (EcPhlConseq.t_equivF_conseq (ef_pr ef') (ef_po ef') @+ [
     t_trivial;

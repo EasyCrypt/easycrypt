@@ -63,6 +63,14 @@ and targs = {
   types   : ty list;
 }
 
+(* A procedure, together with the instantiation of its index
+   parameters.  The [xpath] alone names the procedure: it is the one
+   used for program variables, read/write/call sets and restrictions. *)
+and xfun = {
+  xf_path : EcPath.xpath;
+  xf_idx  : tindex list;
+}
+
 (* -------------------------------------------------------------------- *)
 and ovariable = {
   ov_name : EcSymbols.symbol option;
@@ -117,7 +125,7 @@ and instr = private {
 and instr_node =
   | Sasgn     of lvalue * expr
   | Srnd      of lvalue * expr
-  | Scall     of lvalue option * EcPath.xpath * expr list
+  | Scall     of lvalue option * xfun * expr list
   | Sif       of expr * stmt * stmt
   | Swhile    of expr * stmt
   | Smatch    of expr * ((EcIdent.t * ty) list * stmt) list
@@ -220,8 +228,8 @@ and eagerF = {
   eg_pr : form;
   [@alert priv_pl "Use the accessor function `eg_pr` instead of the field"]
   eg_sl : stmt;  (* No local program variables *)
-  eg_fl : EcPath.xpath;
-  eg_fr : EcPath.xpath;
+  eg_fl : xfun;
+  eg_fr : xfun;
   eg_sr : stmt;  (* No local program variables *)
   eg_po : form
   [@alert priv_pl "Use the accessor function `es_po` instead of the field"]
@@ -232,8 +240,8 @@ and equivF = {
   ef_mr : memory;
   ef_pr : form;
   [@alert priv_pl "Use the accessor function `ef_pr` instead of the field"]
-  ef_fl : EcPath.xpath;
-  ef_fr : EcPath.xpath;
+  ef_fl : xfun;
+  ef_fr : xfun;
   ef_po : form;
   [@alert priv_pl "Use the accessor function `ef_po` instead of the field"]
 }
@@ -253,7 +261,7 @@ and sHoareF = {
   hf_m : memory;
   hf_pr : form;
   [@alert priv_pl "Use the accessor function `hf_pr` instead of the field"]
-  hf_f  : EcPath.xpath;
+  hf_f  : xfun;
   hf_po : exnpost;
   [@alert priv_pl "Use the accessor function `hf_po` instead of the field"]
 }
@@ -271,7 +279,7 @@ and eHoareF = {
   ehf_m   : memory;
   ehf_pr  : form;
   [@alert priv_pl "Use the accessor function `ehf_pr` instead of the field"]
-  ehf_f   : EcPath.xpath;
+  ehf_f   : xfun;
   ehf_po  : form;
   [@alert priv_pl "Use the accessor function `ehf_po` instead of the field"]
 }
@@ -289,7 +297,7 @@ and bdHoareF = {
   bhf_m   : memory;
   bhf_pr  : form;
   [@alert priv_pl "Use the accessor function `bhf_pr` instead of the field"]
-  bhf_f   : EcPath.xpath;
+  bhf_f   : xfun;
   bhf_po  : form;
   [@alert priv_pl "Use the accessor function `bhf_po` instead of the field"]
   bhf_cmp : hoarecmp;
@@ -321,7 +329,7 @@ and ss_inv = {
 
 and pr = {
   pr_mem   : memory;
-  pr_fun   : EcPath.xpath;
+  pr_fun   : xfun;
   pr_args  : form;
   pr_event : ss_inv;
 }
@@ -483,6 +491,13 @@ val targ_hash    : int -> targs -> int
 val tindex_fv    : tindex fv
 val targs_equal  : targs  equality
 val targs_fv     : targs  fv
+
+(* -------------------------------------------------------------------- *)
+val xfun     : ?idx:tindex list -> EcPath.xpath -> xfun
+val xf_equal : xfun equality
+val xf_idx_equal : xfun equality
+val xf_hash  : xfun hash
+val xf_fv    : int EcIdent.Mid.t -> xfun -> int EcIdent.Mid.t
 
 (* Index-univar helpers used by [EcUnify]. *)
 val tindex_naked_univar : tindex -> EcUid.uid option

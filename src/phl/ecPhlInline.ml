@@ -67,8 +67,8 @@ module LowInternal = struct
     let env  = LDecl.toenv hyps in
 
     let inline1 ~inloop me lv p args =
-      let p = EcEnv.NormMp.norm_xfun env p in
-      let f = EcEnv.Fun.by_xpath p env in
+      let p = EcEnv.NormMp.norm_xf env p in
+      let f = EcEnv.Fun.by_xfun p env in
       let fdef =
         match f.f_def with
         | FBdef def -> def
@@ -77,7 +77,7 @@ module LowInternal = struct
               let ppe = EcPrinting.PPEnv.ofenv env in
                 Format.fprintf fmt
                   "abstract function `%a' cannot be inlined"
-                  (EcPrinting.pp_funname ppe) p)
+                  (EcPrinting.pp_xfun ppe) p)
         end
       in
 
@@ -98,7 +98,7 @@ module LowInternal = struct
               Format.fprintf fmt
                 "function `%a' cannot be inlined inside a loop: \
                  it may use the uninitialized local variable(s): %a"
-                (EcPrinting.pp_funname ppe) p
+                (EcPrinting.pp_xfun ppe) p
                 (EcPrinting.pp_list ", " EcSymbols.pp_symbol)
                 (EcSymbols.Ssym.elements uninit))
       end;
@@ -249,7 +249,7 @@ module HiInternal = struct
     let rec aux_i i =
       match i.i_node with
       | Scall (_, f, _) ->
-          if test f then Some IPpat else None
+          if test f.xf_path then Some IPpat else None
 
       | Sif (_, s1, s2) ->
           let sp1 = aux_s 0 s1.s_node in
@@ -287,7 +287,7 @@ module HiInternal = struct
     let rec aux_i occ i =
       match i.i_node with
       | Scall (_,f,_) ->
-        if cond f then
+        if cond f.xf_path then
           let occ = 1 + occ in
           if Sint.mem occ !occs then begin
             occs := Sint.remove occ !occs;

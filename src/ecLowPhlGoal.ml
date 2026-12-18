@@ -359,7 +359,7 @@ and i_may_raise (env : env) (i : instr) =
   match i.i_node with
   | Sraise _ | Sabstract _ -> true
   | Sasgn _ | Srnd _ -> false
-  | Scall (_, f, _) -> f_may_raise env f
+  | Scall (_, f, _) -> f_may_raise env f.xf_path
   | Sif (_, s1, s2) -> s_may_raise env s1 || s_may_raise env s2
   | Swhile (_, s) -> s_may_raise env s
   | Smatch (_, bs) -> List.exists (fun (_, s) -> s_may_raise env s) bs

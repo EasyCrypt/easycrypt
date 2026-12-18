@@ -268,7 +268,7 @@ and on_instr (aenv : aenv) (i : instr)=
 
   | Scall (lv, f, args) ->
       oiter (on_lv aenv) lv;
-      on_xp aenv f;
+      on_xp aenv f.xf_path;
       List.iter (on_expr aenv) args
 
   | Sif (e, s1, s2) ->
@@ -326,7 +326,7 @@ and on_form (aenv : aenv) (f : EcFol.form) =
   and on_hf (aenv : aenv) hf =
     on_form aenv (hf_pr hf).inv;
     POE.iter (on_form aenv) (hf_po hf).hsi_inv;
-    on_xp aenv hf.EcAst.hf_f
+    on_xp aenv hf.EcAst.hf_f.xf_path
 
   and on_hs (aenv : aenv) hs =
     on_form aenv (hs_pr hs).inv;
@@ -337,8 +337,8 @@ and on_form (aenv : aenv) (f : EcFol.form) =
   and on_ef (aenv : aenv) ef =
     on_form aenv (EcAst.ef_pr ef).inv;
     on_form aenv (EcAst.ef_po ef).inv;
-    on_xp aenv ef.EcAst.ef_fl;
-    on_xp aenv ef.EcAst.ef_fr
+    on_xp aenv ef.EcAst.ef_fl.xf_path;
+    on_xp aenv ef.EcAst.ef_fr.xf_path
 
   and on_es (aenv : aenv) es =
     on_form aenv (EcAst.es_pr es).inv;
@@ -351,15 +351,15 @@ and on_form (aenv : aenv) (f : EcFol.form) =
   and on_eg (aenv : aenv) eg =
     on_form aenv (EcAst.eg_pr eg).inv;
     on_form aenv (EcAst.eg_po eg).inv;
-    on_xp aenv eg.EcAst.eg_fl;
-    on_xp aenv eg.EcAst.eg_fr;
+    on_xp aenv eg.EcAst.eg_fl.xf_path;
+    on_xp aenv eg.EcAst.eg_fr.xf_path;
     on_stmt aenv eg.EcAst.eg_sl;
     on_stmt aenv eg.EcAst.eg_sr;
 
   and on_ehf (aenv : aenv) hf =
     on_form aenv (EcAst.ehf_pr hf).inv;
     on_form aenv (EcAst.ehf_po hf).inv;
-    on_xp aenv hf.EcAst.ehf_f
+    on_xp aenv hf.EcAst.ehf_f.xf_path
 
   and on_ehs (aenv : aenv) hs =
     on_form aenv (EcAst.ehs_pr hs).inv;
@@ -371,7 +371,7 @@ and on_form (aenv : aenv) (f : EcFol.form) =
     on_form aenv (EcAst.bhf_pr bhf).inv;
     on_form aenv (EcAst.bhf_po bhf).inv;
     on_form aenv (EcAst.bhf_bd bhf).inv;
-    on_xp aenv bhf.EcAst.bhf_f
+    on_xp aenv bhf.EcAst.bhf_f.xf_path
 
   and on_bhs (aenv : aenv)  bhs =
     on_form aenv (EcAst.bhs_pr bhs).inv;
@@ -382,7 +382,7 @@ and on_form (aenv : aenv) (f : EcFol.form) =
 
 
   and on_pr (aenv : aenv) pr =
-    on_xp aenv pr.EcAst.pr_fun;
+    on_xp aenv pr.EcAst.pr_fun.xf_path;
     List.iter (on_form aenv) [pr.EcAst.pr_event.inv; pr.EcAst.pr_args]
 
   in

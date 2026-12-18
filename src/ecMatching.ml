@@ -1073,7 +1073,7 @@ let f_match_core ?(conv_ri = EcReduction.full_compat) opts hyps (ue, ev) f1 f2 =
       end
 
       | FhoareF hf1, FhoareF hf2 -> begin
-          if not (EcReduction.EqTest.for_xp env hf1.hf_f hf2.hf_f) then
+          if not (EcReduction.EqTest.for_xf env hf1.hf_f hf2.hf_f) then
             failure ();
           let subst =
             if id_equal hf1.hf_m hf2.hf_m then 
@@ -1097,7 +1097,7 @@ let f_match_core ?(conv_ri = EcReduction.full_compat) opts hyps (ue, ev) f1 f2 =
       end
 
       | FbdHoareF hf1, FbdHoareF hf2 -> begin
-          if not (EcReduction.EqTest.for_xp env hf1.bhf_f hf2.bhf_f) then
+          if not (EcReduction.EqTest.for_xf env hf1.bhf_f hf2.bhf_f) then
             failure ();
           if hf1.bhf_cmp <> hf2.bhf_cmp then
             failure ();
@@ -1114,9 +1114,9 @@ let f_match_core ?(conv_ri = EcReduction.full_compat) opts hyps (ue, ev) f1 f2 =
       end
 
       | FequivF hf1, FequivF hf2 -> begin
-          if not (EcReduction.EqTest.for_xp env hf1.ef_fl hf2.ef_fl) then
+          if not (EcReduction.EqTest.for_xf env hf1.ef_fl hf2.ef_fl) then
             failure ();
-          if not (EcReduction.EqTest.for_xp env hf1.ef_fr hf2.ef_fr) then
+          if not (EcReduction.EqTest.for_xf env hf1.ef_fr hf2.ef_fr) then
             failure();
           let subst =
             if id_equal hf1.ef_ml hf2.ef_ml then 
@@ -1138,7 +1138,7 @@ let f_match_core ?(conv_ri = EcReduction.full_compat) opts hyps (ue, ev) f1 f2 =
       end
 
       | Fpr pr1, Fpr pr2 -> begin
-          if not (EcReduction.EqTest.for_xp env pr1.pr_fun pr2.pr_fun) then
+          if not (EcReduction.EqTest.for_xf env pr1.pr_fun pr2.pr_fun) then
             failure ();
           doit_mem env mxs pr1.pr_mem pr2.pr_mem;
           doit env (subst, mxs) pr1.pr_args pr2.pr_args;

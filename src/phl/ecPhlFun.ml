@@ -51,12 +51,12 @@ let lossless_hyps env top sub =
   in
   (* WARN: this implies that the oracle do not have access to top *)
   let args  = List.map (fun (id,_) -> EcPath.mident id) sig_.mis_params in
-  let concl = f_losslessF (EcPath.xpath (EcPath.m_apply top args) sub) in
+  let concl = f_losslessF (EcAst.xfun (EcPath.xpath (EcPath.m_apply top args) sub)) in
   let calls =
     let name = sub in
     (EcSymbols.Msym.find name sig_.mis_oinfos) |> OI.allowed
   in
-  let hyps = List.map f_losslessF calls in
+  let hyps = List.map (fun o -> f_losslessF (EcAst.xfun o)) calls in
     f_forall bd (f_imps hyps concl)
 
 (* -------------------------------------------------------------------- *)
@@ -73,8 +73,8 @@ let subst_pre env fs (m : memory) s =
 let t_hoareF_fun_def_r tc =
   let env = FApi.tc1_env tc in
   let hf = tc1_as_hoareF tc in
-  let f = NormMp.norm_xfun env hf.hf_f in
-  check_concrete !!tc env f;
+  let f = NormMp.norm_xf env hf.hf_f in
+  check_concrete !!tc env f.xf_path;
   let (memenv, (fsig, fdef), env) = Fun.hoareS hf.hf_m f env in
   let m = EcMemory.memory memenv in
   let fres = odfl {m;inv=f_tt} (omap (ss_inv_of_expr m) fdef.f_ret) in
@@ -90,8 +90,8 @@ let t_hoareF_fun_def_r tc =
 let t_ehoareF_fun_def_r tc =
   let env = FApi.tc1_env tc in
   let hf = tc1_as_ehoareF tc in
-  let f = NormMp.norm_xfun env hf.ehf_f in
-  check_concrete !!tc env f;
+  let f = NormMp.norm_xf env hf.ehf_f in
+  check_concrete !!tc env f.xf_path;
   let (memenv, (fsig, fdef), env) = Fun.hoareS hf.ehf_m f env in
   let m = EcMemory.memory memenv in
   let fres  = odfl {m;inv=f_tt} (omap (ss_inv_of_expr m) fdef.f_ret) in
@@ -104,8 +104,8 @@ let t_ehoareF_fun_def_r tc =
 let t_bdhoareF_fun_def_r tc =
   let env = FApi.tc1_env tc in
   let bhf = tc1_as_bdhoareF tc in
-  let f = NormMp.norm_xfun env bhf.bhf_f in
-  check_concrete !!tc env f;
+  let f = NormMp.norm_xf env bhf.bhf_f in
+  check_concrete !!tc env f.xf_path;
   let (memenv, (fsig, fdef), env) = Fun.hoareS bhf.bhf_m f env in
   let m = EcMemory.memory memenv in
   let fres = odfl {m;inv=f_tt} (omap (ss_inv_of_expr m) fdef.f_ret) in
@@ -121,9 +121,9 @@ let t_equivF_fun_def_r tc =
   let env = FApi.tc1_env tc in
   let ef = tc1_as_equivF tc in
   let ml, mr = ef.ef_ml, ef.ef_mr in
-  let fl = NormMp.norm_xfun env ef.ef_fl in
-  let fr = NormMp.norm_xfun env ef.ef_fr in
-  check_concrete !!tc env fl; check_concrete !!tc env fr;
+  let fl = NormMp.norm_xf env ef.ef_fl in
+  let fr = NormMp.norm_xf env ef.ef_fr in
+  check_concrete !!tc env fl.xf_path; check_concrete !!tc env fr.xf_path;
   let (menvl, eqsl, menvr, eqsr, env) = Fun.equivS ml mr fl fr env in
   let (fsigl, fdefl) = eqsl in
   let (fsigr, fdefr) = eqsr in
@@ -162,7 +162,7 @@ module FunAbsLow = struct
     let (top, _, oi, _) = EcLowPhlGoal.abstract_info env f in
     let fv = PV.fv env inv.m inv.inv in
     PV.check_depend env fv top;
-    let ospec o = f_hoareF inv o (POE.lift inv) in
+    let ospec o = f_hoareF inv (EcAst.xfun o) (POE.lift inv) in
     let sg = List.map ospec (OI.allowed oi) in
     (inv, inv, sg)
 
@@ -171,7 +171,7 @@ module FunAbsLow = struct
     let (top, _, oi, _) = EcLowPhlGoal.abstract_info env f in
     let fv = PV.fv env inv.m inv.inv in
     PV.check_depend env fv top;
-    let ospec o = f_eHoareF inv o inv in
+    let ospec o = f_eHoareF inv (EcAst.xfun o) inv in
     let sg = List.map ospec (OI.allowed oi) in
     (inv, inv, sg)
 
@@ -183,7 +183,7 @@ module FunAbsLow = struct
     PV.check_depend env fv top;
     let ospec o =
       check_oracle_use pf env top o;
-      f_bdHoareF inv o inv FHge {m=inv.m;inv=f_r1} in
+      f_bdHoareF inv (EcAst.xfun o) inv FHge {m=inv.m;inv=f_r1} in
 
     let sg = List.map ospec (OI.allowed oi) in
     (inv, inv, lossless_hyps env top f.x_sub :: sg)
@@ -224,7 +224,7 @@ module FunAbsLow = struct
       let invs = if use then [eqglob; inv] else [inv] in
       let pre  = map_ts_inv (fun invs -> EcFol.f_ands (eq_params :: invs)) invs in
       let post = map_ts_inv (fun invs -> EcFol.f_ands (eq_res :: invs)) invs in
-      f_equivF pre o_l o_r post
+      f_equivF pre (EcAst.xfun o_l) (EcAst.xfun o_r) post
     in
 
     let sg = List.map2 ospec (OI.allowed oil) (OI.allowed oir) in
@@ -246,7 +246,7 @@ end
 let t_hoareF_abs_r inv tc =
   let env = FApi.tc1_env tc in
   let hf = tc1_as_hoareF tc in
-  let pre, post, sg = FunAbsLow.hoareF_abs_spec !!tc env hf.hf_f inv in
+  let pre, post, sg = FunAbsLow.hoareF_abs_spec !!tc env hf.hf_f.xf_path inv in
 
   let tactic tc = FApi.xmutate1 tc `FunAbs sg in
   FApi.t_last tactic (EcPhlConseq.t_hoareF_conseq pre (POE.lift post) tc)
@@ -254,7 +254,7 @@ let t_hoareF_abs_r inv tc =
 let t_ehoareF_abs_r inv tc =
   let env = FApi.tc1_env tc in
   let hf = tc1_as_ehoareF tc in
-  let pre, post, sg = FunAbsLow.ehoareF_abs_spec !!tc env hf.ehf_f inv in
+  let pre, post, sg = FunAbsLow.ehoareF_abs_spec !!tc env hf.ehf_f.xf_path inv in
 
   let tactic tc = FApi.xmutate1 tc `FunAbs sg in
   FApi.t_last tactic (EcPhlConseq.t_ehoareF_conseq pre post tc)
@@ -267,7 +267,7 @@ let t_bdhoareF_abs_ge_r inv tc =
   match bhf.bhf_cmp with
   | FHge when f_equal (bhf_bd bhf).inv f_r1 ->
       let pre, post, sg =
-        FunAbsLow.bdhoareF_abs_spec !!tc env bhf.bhf_f inv
+        FunAbsLow.bdhoareF_abs_spec !!tc env bhf.bhf_f.xf_path inv
       in
       let tactic tc = FApi.xmutate1 tc `FunAbs sg in
       FApi.t_last tactic (EcPhlConseq.t_bdHoareF_conseq pre post tc)
@@ -292,7 +292,7 @@ let t_equivF_abs_r inv tc =
   let env = FApi.tc1_env tc in
   let ef = tc1_as_equivF tc in
   let pre, post, sg =
-    FunAbsLow.equivF_abs_spec !!tc env ef.ef_fl ef.ef_fr inv
+    FunAbsLow.equivF_abs_spec !!tc env ef.ef_fl.xf_path ef.ef_fr.xf_path inv
   in
 
   let tactic tc = FApi.xmutate1 tc `FunAbs sg in
@@ -343,27 +343,27 @@ module UpToLow = struct
 
       let pre   = map_ts_inv EcFol.f_ands [map_ts_inv1 EcFol.f_not bad2; eq_params; invP] in
       let post  = map_ts_inv3 EcFol.f_if_simpl bad2 invQ (map_ts_inv2 f_and eq_res invP) in
-      let cond1 = f_equivF pre o_l o_r post in
+      let cond1 = f_equivF pre (EcAst.xfun o_l) (EcAst.xfun o_r) post in
       if not weakened_pre then
         let cond2 =
           let f_r1 = {m=invQ.ml; inv=f_r1} in
-          let concl = ts_inv_lower_left1 (fun bq -> (f_bdHoareF bq o_l bq FHeq f_r1)) invQ in
+          let concl = ts_inv_lower_left1 (fun bq -> (f_bdHoareF bq (EcAst.xfun o_l) bq FHeq f_r1)) invQ in
           f_forall_mems_ss_inv (mr, abstract_mt)
             (map_ss_inv2 f_imp bad concl) in
         let cond3 =
           let f_r1 = {m=invQ.mr; inv=f_r1} in
           let bq = map_ts_inv2 f_and bad2 invQ in
-            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_bdHoareF bq o_r bq FHeq f_r1) bq) in
+            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_bdHoareF bq (EcAst.xfun o_r) bq FHeq f_r1) bq) in
 
         [cond1; cond2; cond3]
       else
         let cond2 =
-          let concl = ts_inv_lower_left1 (fun bq -> (f_hoareF bq o_l (POE.lift bq))) invQ in
+          let concl = ts_inv_lower_left1 (fun bq -> (f_hoareF bq (EcAst.xfun o_l) (POE.lift bq))) invQ in
           f_forall_mems_ss_inv (mr, abstract_mt)
             (map_ss_inv2 f_imp bad concl) in
         let cond3 =
           let bq = map_ts_inv2 f_and bad2 invQ in
-            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_hoareF bq o_r (POE.lift bq)) bq) in
+            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_hoareF bq (EcAst.xfun o_r) (POE.lift bq)) bq) in
 
         [cond1; cond2; cond3]
     in
@@ -373,7 +373,7 @@ module UpToLow = struct
     let lossless_a = if not weakened_pre then
        [ lossless_hyps env topl fl.x_sub ]
     else
-      [ f_losslessF fl; f_losslessF fr ]
+      [ f_losslessF (EcAst.xfun fl); f_losslessF (EcAst.xfun fr) ]
     in
     let sg = lossless_a @ sg in
 
@@ -396,7 +396,7 @@ let t_equivF_abs_upto_r weakened_pre bad invP invQ tc =
   let env = FApi.tc1_env tc in
   let ef = tc1_as_equivF tc in
   let pre, post, sg =
-    UpToLow.equivF_abs_upto !!tc env weakened_pre ef.ef_fl ef.ef_fr bad invP invQ
+    UpToLow.equivF_abs_upto !!tc env weakened_pre ef.ef_fl.xf_path ef.ef_fr.xf_path bad invP invQ
   in
 
   let tactic tc = FApi.xmutate1 tc `FunUpto sg in
@@ -407,8 +407,8 @@ let t_equivF_abs_upto = t_equivF_abs_upto_r
 (* -------------------------------------------------------------------- *)
 module ToCodeLow = struct
   (* ------------------------------------------------------------------ *)
-  let to_code env f m =
-    let fd = Fun.by_xpath f env in
+  let to_code env (f : EcAst.xfun) m =
+    let fd = Fun.by_xfun f env in
     let me = EcMemory.empty_local ~witharg:false m in
 
     let args =
@@ -569,7 +569,7 @@ let t_fun_r (inv: inv) tc =
       | _ -> tc_error !!tc "expected a single sided invariant" in
     let env = FApi.tc1_env tc in
     let h   = destr_hoareF (FApi.tc1_goal tc) in
-      if   NormMp.is_abstract_fun h.hf_f env
+      if   NormMp.is_abstract_fun h.hf_f.xf_path env
       then t_hoareF_abs inv tc
       else t_hoareF_fun_def tc
 
@@ -579,7 +579,7 @@ let t_fun_r (inv: inv) tc =
       |  _ -> tc_error !!tc "expected a single sided invariant" in
     let env = FApi.tc1_env tc in
     let h   = destr_eHoareF (FApi.tc1_goal tc) in
-      if   NormMp.is_abstract_fun h.ehf_f env
+      if   NormMp.is_abstract_fun h.ehf_f.xf_path env
       then t_ehoareF_abs inv tc
       else t_ehoareF_fun_def tc
 
@@ -589,7 +589,7 @@ let t_fun_r (inv: inv) tc =
       |  _ -> tc_error !!tc "expected a single sided invariant" in
     let env = FApi.tc1_env tc in
     let h   = destr_bdHoareF (FApi.tc1_goal tc) in
-      if   NormMp.is_abstract_fun h.bhf_f env
+      if   NormMp.is_abstract_fun h.bhf_f.xf_path env
       then t_bdhoareF_abs inv tc
       else t_bdhoareF_fun_def tc
 
@@ -599,7 +599,7 @@ let t_fun_r (inv: inv) tc =
       | _ -> tc_error !!tc "expected a two sided invariant" in
     let env = FApi.tc1_env tc in
     let e   = destr_equivF (FApi.tc1_goal tc) in
-      if   NormMp.is_abstract_fun e.ef_fl env
+      if   NormMp.is_abstract_fun e.ef_fl.xf_path env
       then t_equivF_abs inv tc
       else t_equivF_fun_def tc
 

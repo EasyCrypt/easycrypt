@@ -1774,6 +1774,18 @@ module Fun = struct
   let by_xpath_opt (p : EcPath.xpath) (env : env) =
     try_lf (fun () -> by_xpath p env)
 
+  (* Instantiate the index parameters of a procedure.  No procedure has
+     index parameters yet: the instantiation is always empty. *)
+  let instantiate (idx : EcAst.tindex list) (fun_ : function_) =
+    assert (List.is_empty idx && List.is_empty fun_.f_sig.fs_iparams);
+    fun_
+
+  let by_xfun (xf : EcAst.xfun) (env : env) =
+    instantiate xf.xf_idx (by_xpath xf.xf_path env)
+
+  let by_xfun_opt (xf : EcAst.xfun) (env : env) =
+    try_lf (fun () -> by_xfun xf env)
+
   let lookup qname (env : env) =
     let (((_, a), p), x) = MC.lookup_fun qname env in
       if a <> [] then
@@ -1833,8 +1845,8 @@ module Fun = struct
     let mem  = EcMemory.abstract m in
     Memory.push_active_ss mem env
 
-  let prF_memenv m path env =
-    let fun_ = by_xpath path env in
+  let prF_memenv m (xf : EcAst.xfun) env =
+    let fun_ = by_xfun xf env in
     actmem_post m fun_
 
   let prF m path env =
@@ -1842,9 +1854,10 @@ module Fun = struct
     Memory.push_active_ss post env
 
   (* FIXME: This does not use the memory identifier except to return it *)
-  let hoareF_memenv mem path env =
-    let (ip, _) = oget (ipath_of_xpath path) in
+  let hoareF_memenv mem (xf : EcAst.xfun) env =
+    let (ip, _) = oget (ipath_of_xpath xf.xf_path) in
     let fun_ = snd (oget (by_ipath ip env)) in
+    let fun_ = instantiate xf.xf_idx fun_ in
     let pre  = actmem_pre mem fun_ in
     let post = actmem_post mem fun_ in
     pre, post
@@ -1853,17 +1866,17 @@ module Fun = struct
     let pre, post = hoareF_memenv mem path env in
     Memory.push_active_ss pre env, Memory.push_active_ss post env
 
-  let hoareS mem path env =
-    let fun_ = by_xpath path env in
+  let hoareS mem (xf : EcAst.xfun) env =
+    let fun_ = by_xfun xf env in
     let fd, memenv = actmem_body mem fun_ in
     memenv, fd, Memory.push_active_ss memenv env
 
-  let equivF_memenv ml mr path1 path2 env =
-    let (ip1, _) = oget (ipath_of_xpath path1) in
-    let (ip2, _) = oget (ipath_of_xpath path2) in
+  let equivF_memenv ml mr (xf1 : EcAst.xfun) (xf2 : EcAst.xfun) env =
+    let (ip1, _) = oget (ipath_of_xpath xf1.xf_path) in
+    let (ip2, _) = oget (ipath_of_xpath xf2.xf_path) in
 
-    let fun1 = snd (oget (by_ipath ip1 env)) in
-    let fun2 = snd (oget (by_ipath ip2 env)) in
+    let fun1 = instantiate xf1.xf_idx (snd (oget (by_ipath ip1 env))) in
+    let fun2 = instantiate xf2.xf_idx (snd (oget (by_ipath ip2 env))) in
     let pre1 = actmem_pre ml fun1 in
     let pre2 = actmem_pre mr fun2 in
     let post1 = actmem_post ml fun1 in
@@ -1875,9 +1888,9 @@ module Fun = struct
     Memory.push_active_ts prel prer env,
     Memory.push_active_ts postl postr env
 
-  let equivS ml mr path1 path2 env =
-    let fun1 = by_xpath path1 env in
-    let fun2 = by_xpath path2 env in
+  let equivS ml mr (xf1 : EcAst.xfun) (xf2 : EcAst.xfun) env =
+    let fun1 = by_xfun xf1 env in
+    let fun2 = by_xfun xf2 env in
     let fd1, mem1 = actmem_body ml fun1 in
     let fd2, mem2 = actmem_body mr fun2 in
     mem1, fd1, mem2, fd2, Memory.push_active_ts mem1 mem2 env
@@ -2389,6 +2402,10 @@ module NormMp = struct
       let en = !(env.env_norm) in
       env.env_norm := { en with norm_xfun = Mx.add p res en.norm_xfun };
       res
+
+  let norm_xf env (xf : EcAst.xfun) : EcAst.xfun =
+    let xp = norm_xfun env xf.xf_path in
+    if xp == xf.xf_path then xf else { xf with xf_path = xp }
 
   let norm_xpv env p =
     try Mx.find p !(env.env_norm).norm_xpv with Not_found ->
