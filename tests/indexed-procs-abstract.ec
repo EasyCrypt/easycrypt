@@ -284,9 +284,7 @@ by eager proc; inline *; auto.
 qed.
 
 (* -------------------------------------------------------------------- *)
-(* fel and outline do not handle procedures with index parameters. *)
-
-(* fel *)
+(* fel does not handle procedures with index parameters. *)
 module Cnt : OT = {
   var c : int
   var bad : bool
@@ -326,26 +324,6 @@ lemma GF_fel' {n} (A <: AT {-Cnt}) &m :
 proof.
 expect fail "fel: does not handle procedures with index parameters"
 fel 2 Cnt.c (fun _ => 1%r) 10 Cnt.bad [Cnt.o : true] (true).
-abort.
-
-(* outline *)
-module N = {
-  proc f {n} (t : int array<:n>) : int array<:n> = {
-    O.c <- O.c + 1;
-    return t;
-  }
-
-  proc g (t : int array<:3>) : int array<:3> = {
-    O.c <- O.c + 1;
-    return t;
-  }
-}.
-
-lemma N_outline : equiv [N.g ~ N.g : ={t, O.c} ==> ={res, O.c}].
-proof.
-proc.
-expect fail "outline: does not handle procedures with index parameters"
-outline {1} 1 N.f.
 abort.
 
 (* -------------------------------------------------------------------- *)

@@ -243,9 +243,8 @@ qed.
    [phoare]/[islossless] goal, or the up-to-bad rules) cannot be derived
    from that of the oracle when the oracle has index parameters: the
    hypothesis on the adversary would quantify over the indices of the
-   oracle under an implication.  Such goals are rejected.  The tactics
-   [fel] and [outline] do not handle procedures with index parameters
-   either. *)
+   oracle under an implication.  Such goals are rejected.  The tactic
+   [fel] does not handle procedures with index parameters either. *)
 
 (* -------------------------------------------------------------------- *)
 (* Sections.  Inside a section, [declare index {n}] declares an index

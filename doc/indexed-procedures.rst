@@ -347,6 +347,54 @@ goal, not the fresh ones.
    qed.
 
 ------------------------------------------------------------------------
+The ``outline`` tactic
+------------------------------------------------------------------------
+
+``outline {i} r M.f[:e₁, …, eₖ]`` (and its alias variant ``~
+M.f[:…]``) replaces a fragment of code by a call to the instance
+``M.f[:e₁, …, eₖ]``: the fragment is matched against the body of
+``M.f`` instantiated at these indices, and the call names this
+instance. The indices are mandatory: they are not inferred from the
+code. A fragment that differs from the instantiated body, even only
+through an index, is rejected; a call of the body matches a call of the
+fragment to the same instance, whose indices may be written differently
+(``n + 1`` and ``1 + n``). The variant ``outline {i} r by { … }``
+accepts calls to instances in the given statement.
+
+.. ecproof::
+   :title: outline to an instance
+
+   require import AllCore IArray.
+
+   module M = {
+     var c : int
+
+     proc f {n} (t : int array<:n>) : int array<:n> = {
+       var r;
+
+       r <- t;
+       c <- c + n;
+       return r;
+     }
+
+     proc g {k} (t : int array<:k + 1>) : int array<:k + 1> = {
+       var r;
+
+       r <- t;
+       c <- c + (k + 1);
+       t <- r;
+       return t;
+     }
+   }.
+
+   lemma g_eq {k} : equiv [M.g[:k] ~ M.g[:k] : ={t, M.c} ==> ={res, M.c}].
+   proof.
+     proc.
+     (*$*) outline {1} [1 .. 3] M.f[:k + 1].
+     by inline *; auto.
+   qed.
+
+------------------------------------------------------------------------
 Sections
 ------------------------------------------------------------------------
 
@@ -451,8 +499,9 @@ is generalised at the end of the section.
 Limitations
 ------------------------------------------------------------------------
 
-- The tactics ``fel`` and ``outline`` do not handle procedures with
-  index parameters.
+- The tactic ``fel`` does not handle procedures with index parameters.
+- ``outline`` does not infer the indices of the procedure: they are
+  given explicitly.
 - ``sim`` compares the instantiated bodies syntactically: two instances
   at different indices are only related when their bodies are, and an
   abstract procedure only to itself at the same indices.

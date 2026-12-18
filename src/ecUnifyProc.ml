@@ -120,6 +120,16 @@ let unify_lv umap lv1 lv2 =
   | _, _ -> raise (UnificationError (UE_LvNotInLockstep (lv1, lv2)))
 
 (*---------------------------------------------------------------------------------------*)
+(* The same instance of a procedure: equal indices may be written
+   differently ([n + 1] and [1 + n]). *)
+let xf_same (xf1 : xfun) (xf2 : xfun) =
+     EcPath.x_equal xf1.xf_path xf2.xf_path
+  && List.compare_lengths xf1.xf_idx xf2.xf_idx = 0
+  && List.for_all2
+       (fun i1 i2 -> tindex_equal (tindex_normalize i1) (tindex_normalize i2))
+       xf1.xf_idx xf2.xf_idx
+
+(*---------------------------------------------------------------------------------------*)
 let rec unify_instrs env umap i1 i2 =
  match i1.i_node, i2.i_node with
   | Sasgn(lv1, e1), Sasgn(lv2, e2)
@@ -127,7 +137,7 @@ let rec unify_instrs env umap i1 i2 =
     let umap = unify_lv umap lv1 lv2 in
     unify_exprs env umap e1 e2
 
-  | Scall(olv1, xp1, args1), Scall(olv2, xp2, args2) when EcAst.xf_equal xp1 xp2 ->
+  | Scall(olv1, xp1, args1), Scall(olv2, xp2, args2) when xf_same xp1 xp2 ->
     let umap =
       match olv1, olv2 with
       | Some lv1, Some lv2 -> unify_lv umap lv1 lv2
@@ -184,8 +194,10 @@ and unify_stmts env (umap : umap) s1 s2 =
   List.fold_left2 (fun umap i1 i2 -> unify_instrs env umap i1 i2) umap s1n s2n
 
 (*---------------------------------------------------------------------------------------*)
-let unify_func env mode fname s =
-  let f = EcEnv.Fun.by_xpath fname env in
+(* [fname] is an instance of a procedure: its body is instantiated at
+   the indices of [fname], and the call names the same instance. *)
+let unify_func env mode (fname : xfun) s =
+  let f = EcEnv.Fun.by_xfun fname env in
   let fdef =
     match f.f_def with
     | FBdef d -> d
@@ -210,7 +222,7 @@ let unify_func env mode fname s =
   match mode, fdef.f_ret with
   | `Exact, None ->
     let umap = unify_stmts env umap fdef.f_body s in
-    s_call (None, EcAst.xfun fname, close_args umap args)
+    s_call (None, fname, close_args umap args)
   | `Exact, Some re -> begin
     match EcLowPhlGoal.s_last destr_asgn s with
     | None -> raise (UnificationError UE_InvalidRetInstr)
@@ -218,7 +230,7 @@ let unify_func env mode fname s =
       let umap = unify_stmts env umap fdef.f_body s in
       let umap = unify_exprs env umap re e in
       let args = close_args umap args in
-      s_call (Some lv, EcAst.xfun fname, args)
+      s_call (Some lv, fname, args)
     end
   | `Alias, None ->
     raise (UnificationError UE_AliasNoRet)
@@ -244,4 +256,4 @@ let unify_func env mode fname s =
       in
       lv_of_list pvs
     in
-    s_call (alias, EcAst.xfun fname, args)
+    s_call (alias, fname, args)

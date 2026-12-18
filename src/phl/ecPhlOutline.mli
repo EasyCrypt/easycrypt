@@ -5,7 +5,7 @@ open EcModules
 
 type outline_variant =
   (* method of unification and path of procedure to outline *)
-  | OV_Proc of [`Exact | `Alias] * EcPath.xpath
+  | OV_Proc of [`Exact | `Alias] * EcAst.xfun
   (* replacement code *)
   | OV_Stmt of stmt
 
