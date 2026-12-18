@@ -2012,12 +2012,25 @@ let process_conseq_core
   if   List.for_all is_none [info1; info2; info3]
   then t_id tc
   else
+    (* The procedure(s) of the goal: a lemma generalised over indices
+       is used at their indices. *)
+    let procs, procs_l, procs_r =
+      match (FApi.tc1_goal tc).f_node with
+      | FhoareF   hf -> let p = Some (`Single hf.hf_f ) in (p, p, p)
+      | FeHoareF  hf -> let p = Some (`Single hf.ehf_f) in (p, p, p)
+      | FbdHoareF hf -> let p = Some (`Single hf.bhf_f) in (p, p, p)
+      | FequivF   ef ->
+          (Some (`Double (ef.ef_fl, ef.ef_fr)),
+           Some (`Single ef.ef_fl),
+           Some (`Single ef.ef_fr))
+      | _ -> (None, None, None) in
+
     let f1 = info1 |> omap (PT.tc1_process_full_closed_pterm_cut
-                              ~prcut:(process_cut1) tc) in
+                              ?procs ~prcut:(process_cut1) tc) in
     let f2 = info2 |> omap (PT.tc1_process_full_closed_pterm_cut
-                              ~prcut:(process_cut2 `Left f1) tc) in
+                              ?procs:procs_l ~prcut:(process_cut2 `Left f1) tc) in
     let f3 = info3 |> omap (PT.tc1_process_full_closed_pterm_cut
-                              ~prcut:(process_cut2 `Right f1) tc) in
+                              ?procs:procs_r ~prcut:(process_cut2 `Right f1) tc) in
 
     let ofalse = omap (fun (x, y) -> (Some x, y)) in
 

@@ -845,6 +845,10 @@ mod_ident1:
     { (mk_loc (EcLocation.make $startpos(_l) $endpos(_l))
          EcCoreLib.i_self, None) :: x }
 
+(* A procedure with an optional index instantiation: [M.f[:n + 1]]. *)
+%inline fxident:
+| f=loc(fident) ix=loc(idx_app)? { (f, ix) }
+
 %inline fident:
 | nm=mod_qident DOT x=lident { (nm, x) }
 | x=lident { ([], x) }
@@ -1229,7 +1233,7 @@ sform_u(P):
 | EAGER LBRACKET eb=eager_body(P) RBRACKET { eb }
 
 | PR LBRACKET
-    mp=loc(fident) args=paren(plist0(form_r(P), COMMA)) m=brace(mident)? AT pn=mident
+    mp=fxident args=paren(plist0(form_r(P), COMMA)) m=brace(mident)? AT pn=mident
     COLON event=form_r(P)
   RBRACKET
     { PFprob (m, mp, args, pn, event) }
@@ -1300,7 +1304,7 @@ form_u(P):
 
 | PHOARE pb=phoare_body(P) { pb }
 
-| LOSSLESS mp=loc(fident)
+| LOSSLESS mp=fxident
     { PFlsless mp }
 
 form_field:
@@ -1341,29 +1345,29 @@ hoare_epost_option(P):
 | empty { None }
 
 hoare_body(P):
-  mp=loc(fident) m=brace(mident)? COLON
+  mp=fxident m=brace(mident)? COLON
     pre=form_r(P) LONGARROW post=form_r(P) epost=hoare_epost(P)
     { PFhoareF (m, pre, mp, { pnormal = post; pexcept = epost} ) }
 
 ehoare_body(P):
-  mp=loc(fident) m=brace(mident)? COLON pre=form_r(P) LONGARROW
+  mp=fxident m=brace(mident)? COLON pre=form_r(P) LONGARROW
                        post=form_r(P)
     { PFehoareF (m, pre, mp, post) }
 
 phoare_body(P):
-  LBRACKET mp=loc(fident) m=brace(mident)? COLON
+  LBRACKET mp=fxident m=brace(mident)? COLON
     pre=form_r(P) LONGARROW post=form_r(P)
   RBRACKET
     cmp=hoare_bd_cmp bd=sform_r(P)
   { PFBDhoareF (m, pre, mp, post, cmp, bd) }
 
 equiv_body(P):
-  mp1=loc(fident) ml=brace(mident)? TILD mp2=loc(fident) mr=brace(mident)?
+  mp1=fxident ml=brace(mident)? TILD mp2=fxident mr=brace(mident)?
   COLON pre=form_r(P) LONGARROW post=form_r(P)
     { PFequivF (ml, mr, pre, (mp1, mp2), post) }
 
 eager_body(P):
-| s1=stmt COMMA  mp1=loc(fident) ml=brace(mident)? TILD mp2=loc(fident) COMMA s2=stmt mr=brace(mident)?
+| s1=stmt COMMA  mp1=fxident ml=brace(mident)? TILD mp2=fxident COMMA s2=stmt mr=brace(mident)?
     COLON pre=form_r(P) LONGARROW post=form_r(P)
     { PFeagerF (ml, mr, pre, (s1, mp1, mp2,s2), post) }
 
@@ -3616,7 +3620,7 @@ bdhoare_split:
 | s=side c=brace(stmt)
     { TKstmt(s, c) }
 
-| f=loc(fident)
+| f=fxident
     { TKfun (f) }
 
 %inline trans_hyp:

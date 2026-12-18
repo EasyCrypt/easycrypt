@@ -431,7 +431,7 @@ let t_eqobs_inF_r sim eqo tc =
     try
       (* Specifications are keyed by procedure names: see [Scall]. *)
       if not (List.is_empty ef.ef_fl.xf_idx && List.is_empty ef.ef_fr.xf_idx) then
-        raise EqObsInError;
+        tc_error !!tc "sim: procedures with index parameters are not supported";
       f_eqobs_in ef.ef_fl.xf_path ef.ef_fr.xf_path sim eqo
     with EqObsInError -> tc_error !!tc "cannot apply sim ..." in
   let inv = sim.sim_inv in
@@ -573,7 +573,7 @@ let t_eqobs_inF_ (info : sim_info) (tc : tcenv1) =
     try
       (* Specifications are keyed by procedure names: see [Scall]. *)
       if not (List.is_empty fl.xf_idx && List.is_empty fr.xf_idx) then
-        raise EqObsInError;
+        tc_error !!tc "sim: procedures with index parameters are not supported";
       f_eqobs_in fl.xf_path fr.xf_path sim eqo
     with EqObsInError -> tc_error !!tc "not able to process" in
   let ef' = destr_equivF (mk_inv_spec2 env inv (fl.xf_path, fr.xf_path, eqi, eqo)) in

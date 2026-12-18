@@ -182,6 +182,27 @@ let t_ehoare_deno = FApi.t_low2 "ehoare-deno" t_ehoare_deno_r
 let t_equiv_deno  = FApi.t_low2 "equiv-deno"  t_equiv_deno_r
 
 (* -------------------------------------------------------------------- *)
+(* The procedures of the probabilities compared by the goal, for the
+   judgment that bounds them: [Pr[f] op _], [_ op Pr[f]],
+   [Pr[fl] op Pr[fr]] or [Pr[fl] <= Pr[fr] + _]. *)
+let concl_procs (tc : tcenv1) : PT.procs option =
+  let pr_of (f : form) =
+    if is_pr f then Some (destr_pr f).pr_fun else
+      match DestrReal.add f with
+      | (f, _) when is_pr f -> Some (destr_pr f).pr_fun
+      | _ -> None
+      | exception DestrError _ -> None in
+
+  match (FApi.tc1_goal tc).f_node with
+  | Fapp ({ f_node = Fop _ }, [f1; f2]) -> begin
+      match pr_of f1, pr_of f2 with
+      | Some xfl, Some xfr -> Some (`Double (xfl, xfr))
+      | Some xf, None | None, Some xf -> Some (`Single xf)
+      | None, None -> None
+    end
+  | _ -> None
+
+(* -------------------------------------------------------------------- *)
 let process_phoare_deno info tc =
   let error () =
     tc_error !!tc "the conclusion is not a suitable Pr expression" in
@@ -219,7 +240,7 @@ let process_phoare_deno info tc =
 
   let pt, ax =
     PT.tc1_process_full_closed_pterm_cut
-      ~prcut:process_cut tc info in
+      ?procs:(concl_procs tc) ~prcut:process_cut tc info in
 
   let pre, post =
     let bhf = pf_as_bdhoareF !!tc ax in
@@ -258,7 +279,7 @@ let process_ehoare_deno info tc =
 
   let pt, ax =
     PT.tc1_process_full_closed_pterm_cut
-      ~prcut:process_cut tc info in
+      ?procs:(concl_procs tc) ~prcut:process_cut tc info in
 
   let pre, post =
     let hf = pf_as_ehoareF !!tc ax in
@@ -502,7 +523,7 @@ let process_equiv_deno1 info eq tc =
 
   let pt, ax =
     PT.tc1_process_full_closed_pterm_cut
-      ~prcut:process_cut tc info in
+      ?procs:(concl_procs tc) ~prcut:process_cut tc info in
 
   let pre, post =
     let ef = pf_as_equivF !!tc ax in
@@ -540,7 +561,7 @@ let process_equiv_deno_bad info tc =
 
   let pt, ax =
     PT.tc1_process_full_closed_pterm_cut
-      ~prcut:process_cut tc info in
+      ?procs:(concl_procs tc) ~prcut:process_cut tc info in
 
   let equiv = pf_as_equivF !!tc ax in
   let pre = (ef_pr equiv) in
@@ -599,7 +620,7 @@ let process_equiv_deno_bad2 info eq bad1 tc =
 
   let pt, ax =
     PT.tc1_process_full_closed_pterm_cut
-      ~prcut:process_cut tc info in
+      ?procs:(concl_procs tc) ~prcut:process_cut tc info in
 
   let equiv = pf_as_equivF !!tc ax in
   let pre = (ef_pr equiv) in

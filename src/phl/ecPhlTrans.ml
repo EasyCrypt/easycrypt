@@ -209,7 +209,12 @@ let process_trans_stmt tf s ?pat c tc =
 let process_trans_fun f p1 q1 p2 q2 tc =
   let env, hyps, _ = FApi.tc1_eflat tc in
   let ef = tc1_as_equivF tc in
-  let f = EcTyping.trans_gamexfun env f in
+  let f =
+    let ue = TTC.unienv_of_hyps hyps in
+    let f  = EcTyping.trans_gamexfun env ue f in
+    if not (EcUnify.UniEnv.closed ue) then
+      tc_error !!tc "cannot infer all the indices of the procedure";
+    EcCoreSubst.Fsubst.xf_subst (EcUnify.UniEnv.close_subst ue) f in
   let (_, prmt), (_, pomt) = Fun.hoareF_memenv (EcIdent.create "&dummy") f env in
   let (prml, prmr), (poml, pomr) = Fun.equivF_memenv ef.ef_ml ef.ef_mr ef.ef_fl ef.ef_fr env in
   let process ml mr fo =
