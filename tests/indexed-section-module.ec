@@ -60,13 +60,14 @@ module type T1 = {
 expect fail "declared module A cannot have a module type that depends on the declared index n"
 declare module A <: T1.
 
-(* ... also through the module type of one of its parameters *)
+(* --- rejected: module type with a parameter whose module type depends
+   on [n] (a module of this type, e.g. an adversary, could call its
+   parameter at any index once the section is closed); hence no
+   declared module may have such a module type either ---------------- *)
+expect fail "the module type T2 cannot have a parameter (O) whose module type depends on the declared index n"
 module type T2 (O : T1) = {
   proc g () : unit
 }.
-
-expect fail "declared module A cannot have a module type that depends on the declared index n"
-declare module A <: T2.
 
 (* --- no dependency -------------------------------------------------- *)
 module G = {
