@@ -102,6 +102,8 @@ let lossless_hyps pf env top sub (idx : tindex list) =
     List.fold_left
       (fun env (id, mt) -> EcEnv.Mod.bind_local id (mt, clear_to_top) env)
       env sig_.mis_params in
+  (* The callers check the oracles of the goal first, with a better
+     error message: this is a safeguard. *)
   check_no_indexed_oracles pf penv calls;
   let hyps = List.map (fun o -> f_losslessF (EcAst.xfun o)) calls in
     f_forall bd (f_imps hyps concl)
@@ -445,6 +447,12 @@ module UpToLow = struct
 
         List.map (fun f -> (ids, f)) [cond1; cond2; cond3]
     in
+
+    (* The losslessness hypothesis on the adversary does not support
+       oracles with index parameters: report the oracles of the goal,
+       not the parameters of the module type of [topl]. *)
+    if not weakened_pre then
+      check_no_indexed_oracles pf env (OI.allowed oil);
 
     let sg = List.map2 ospec (OI.allowed oil) (OI.allowed oir) in
     let sg = List.flatten sg in

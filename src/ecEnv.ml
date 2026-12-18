@@ -3352,12 +3352,14 @@ module LDecl = struct
 
   (* ------------------------------------------------------------------ *)
   (* Fresh index variables, one per base name: their names clash with
-     no index variable, local or hypothesis of [hyps], nor with each
-     other (index variables are referred to by name). *)
+     no index variable, local or hypothesis of [hyps], no index declared
+     by the enclosing sections, nor with each other (index variables are
+     referred to by name). *)
   let fresh_idxvars hyps names =
     let used s taken =
          List.exists (fun x -> EcIdent.name x = s) taken
       || List.exists (fun x -> EcIdent.name x = s) hyps.le_hyps.h_tvar.idxvars
+      || List.exists (fun x -> EcIdent.name x = s) (declared_indices hyps.le_env)
       || List.exists (fun x -> EcIdent.name x = s) hyps.le_hyps.h_tvar.tyvars
       || EcBaseLogic.(List.exists
            (fun (x, _) -> EcIdent.name x = s) hyps.le_hyps.h_local) in
