@@ -330,7 +330,7 @@ let t_eager_fun_def_r tc =
 
 (* -------------------------------------------------------------------- *)
 let t_eager_fun_abs_r i tc =
-  let env, _, _ = FApi.tc1_eflat tc and eg = tc1_as_eagerF tc in
+  let env, hyps, _ = FApi.tc1_eflat tc and eg = tc1_as_eagerF tc in
 
   if not (ER.EqTest.for_stmt env eg.eg_sl eg.eg_sr) then
     tc_error !!tc "eager: both swapping statements must be identical";
@@ -346,12 +346,20 @@ let t_eager_fun_abs_r i tc =
      variables. *)
   check_only_global !!tc env s;
 
+  let (topl, _, oil, _), (topr, _, oir, _) =
+    abstract_info2 env fl.xf_path fr.xf_path in
+
+  (* The rule mixes the oracles of the two sides and of the two
+     procedures: index parameters are not supported. *)
+  if    has_iparams env fl.xf_path || has_iparams env fr.xf_path
+     || List.exists (has_iparams env) (OI.allowed oil @ OI.allowed oir) then
+    tc_error !!tc
+      "eager: does not handle procedures with index parameters";
+
   (* Side-condition (c): the swapping statement must not modify [glob A], where
      [A] is the abstract module underlying the eager functions [fl]/[fr]. An
      unrestricted abstract [A] may read/write any concrete global, so writing to
      a concrete global that [A] is allowed to touch is unsound. *)
-  let (topl, _, _, _), (topr, _, _, _) =
-    abstract_info2 env fl.xf_path fr.xf_path in
   let glob_a = PV.add_glob env topr (PV.add_glob env topl PV.empty) in
   let bad = PV.interdep env (s_write env s) glob_a in
   if not (PV.is_empty bad) then begin
@@ -363,9 +371,15 @@ let t_eager_fun_abs_r i tc =
           bad_s)
   end;
 
-  let pre, post, sg_e = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fl.xf_path fr.xf_path i in
-  let _, _, sg_f = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fr.xf_path fr.xf_path i in
-  let _, _, sg_g = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc env fl.xf_path fl.xf_path i in
+  (* No index variable: the procedures have no index parameter. *)
+  let spec fl fr =
+    let pre, post, sg = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc hyps env fl fr i in
+    assert (List.for_all (fun (ids, _) -> List.is_empty ids) sg);
+    (pre, post, List.map snd sg) in
+
+  let pre, post, sg_e = spec fl fr in
+  let _, _, sg_f = spec fr fr in
+  let _, _, sg_g = spec fl fl in
 
   let do_e og =
     let ef = destr_equivF og in

@@ -39,7 +39,48 @@ let check_concrete pf env f =
         (EcPrinting.pp_funname ppe) f)
 
 (* -------------------------------------------------------------------- *)
-let lossless_hyps env top sub =
+(* Index parameters of oracles.
+
+   An abstract procedure may call its oracles at any index: a judgment
+   on an oracle with index parameters is stated for fresh index
+   variables, added to the hypotheses of the subgoal (see [mutate_abs]).
+
+   This is not expressible when the judgment on the oracle is itself
+   the hypothesis of an implication (the losslessness hypothesis of
+   the abstract procedure): index variables are only quantified in
+   prenex position, by a lemma or by the hypotheses of a goal. *)
+let oracle_idxvars hyps env (o : xpath) =
+  let names = List.map EcIdent.name (Fun.by_xpath o env).f_sig.fs_iparams in
+  LDecl.fresh_idxvars hyps names
+
+let tidx (ids : EcIdent.t list) =
+  List.map (fun x -> TIVar x) ids
+
+let xfun_of_oracle (ids : EcIdent.t list) (o : xpath) =
+  EcAst.xfun ~idx:(tidx ids) o
+
+let check_no_indexed_oracles pf env (os : xpath list) =
+  List.iter (fun o ->
+    if EcLowPhlGoal.has_iparams env o then
+      tc_error_lazy pf (fun fmt ->
+        let ppe = EcPrinting.PPEnv.ofenv env in
+        Format.fprintf fmt
+          "the oracle %a has index parameters: the losslessness of an \
+           abstract procedure calling it is not supported (it would \
+           quantify over the indices of the oracle under an implication)"
+          (EcPrinting.pp_funname ppe) o)) os
+
+(* The subgoals [(ids, f)] of an abstract procedure rule: [ids] are the
+   fresh index variables of [f]. *)
+let mutate_abs tc vx (sg : (EcIdent.t list * form) list) =
+  let hyps = FApi.tc1_hyps tc in
+  let sg = List.map (fun (ids, f) -> (LDecl.add_idxvars ids hyps, f)) sg in
+  FApi.xmutate1_hyps tc vx sg
+
+(* -------------------------------------------------------------------- *)
+(* [forall (O <: ...), islossless O.o => islossless A(O).a[:idx]].  The
+   oracles must not have index parameters (see [oracle_idxvars]). *)
+let lossless_hyps pf env top sub (idx : tindex list) =
   let clear_to_top = { mr_empty with ur_neg = Sx.empty, Sm.singleton top } in
 
   let sig_ = EcEnv.NormMp.sig_of_mp env top in
@@ -51,11 +92,17 @@ let lossless_hyps env top sub =
   in
   (* WARN: this implies that the oracle do not have access to top *)
   let args  = List.map (fun (id,_) -> EcPath.mident id) sig_.mis_params in
-  let concl = f_losslessF (EcAst.xfun (EcPath.xpath (EcPath.m_apply top args) sub)) in
+  let concl =
+    f_losslessF (EcAst.xfun ~idx (EcPath.xpath (EcPath.m_apply top args) sub)) in
   let calls =
     let name = sub in
     (EcSymbols.Msym.find name sig_.mis_oinfos) |> OI.allowed
   in
+  let penv =
+    List.fold_left
+      (fun env (id, mt) -> EcEnv.Mod.bind_local id (mt, clear_to_top) env)
+      env sig_.mis_params in
+  check_no_indexed_oracles pf penv calls;
   let hyps = List.map (fun o -> f_losslessF (EcAst.xfun o)) calls in
     f_forall bd (f_imps hyps concl)
 
@@ -157,41 +204,50 @@ let t_fun_def = FApi.t_low0 "fun-def" t_fun_def_r
 
 (* -------------------------------------------------------------------- *)
 module FunAbsLow = struct
+  (* The subgoals are pairs [(ids, f)]: [ids] are fresh index variables
+     of [f], standing for the indices of the calls to an oracle. *)
+
   (* ------------------------------------------------------------------ *)
-  let hoareF_abs_spec _pf env f inv =
-    let (top, _, oi, _) = EcLowPhlGoal.abstract_info env f in
+  let hoareF_abs_spec _pf hyps env (f : xfun) inv =
+    let (top, _, oi, _) = EcLowPhlGoal.abstract_info_xf env f in
     let fv = PV.fv env inv.m inv.inv in
     PV.check_depend env fv top;
-    let ospec o = f_hoareF inv (EcAst.xfun o) (POE.lift inv) in
+    let ospec o =
+      let ids = oracle_idxvars hyps env o in
+      (ids, f_hoareF inv (xfun_of_oracle ids o) (POE.lift inv)) in
     let sg = List.map ospec (OI.allowed oi) in
     (inv, inv, sg)
 
   (* ------------------------------------------------------------------ *)
-  let ehoareF_abs_spec _pf env f (inv: ss_inv) =
-    let (top, _, oi, _) = EcLowPhlGoal.abstract_info env f in
+  let ehoareF_abs_spec _pf hyps env (f : xfun) (inv: ss_inv) =
+    let (top, _, oi, _) = EcLowPhlGoal.abstract_info_xf env f in
     let fv = PV.fv env inv.m inv.inv in
     PV.check_depend env fv top;
-    let ospec o = f_eHoareF inv (EcAst.xfun o) inv in
+    let ospec o =
+      let ids = oracle_idxvars hyps env o in
+      (ids, f_eHoareF inv (xfun_of_oracle ids o) inv) in
     let sg = List.map ospec (OI.allowed oi) in
     (inv, inv, sg)
 
   (* ------------------------------------------------------------------ *)
-  let bdhoareF_abs_spec pf env f inv =
-    let (top, _, oi, _) = EcLowPhlGoal.abstract_info env f in
+  let bdhoareF_abs_spec pf env (f : xfun) inv =
+    let (top, _, oi, _) = EcLowPhlGoal.abstract_info_xf env f in
     let fv = PV.fv env inv.m inv.inv in
 
     PV.check_depend env fv top;
+    check_no_indexed_oracles pf env (OI.allowed oi);
     let ospec o =
       check_oracle_use pf env top o;
       f_bdHoareF inv (EcAst.xfun o) inv FHge {m=inv.m;inv=f_r1} in
 
     let sg = List.map ospec (OI.allowed oi) in
-    (inv, inv, lossless_hyps env top f.x_sub :: sg)
+    let ll = lossless_hyps pf env top f.xf_path.x_sub f.xf_idx in
+    (inv, inv, List.map (fun f -> ([], f)) (ll :: sg))
 
   (* ------------------------------------------------------------------ *)
-  let equivF_abs_spec pf env fl fr (inv: ts_inv) =
+  let equivF_abs_spec pf hyps env (fl : xfun) (fr : xfun) (inv: ts_inv) =
     let (topl, _fl, oil, sigl), (topr, _fr, oir, sigr) =
-      EcLowPhlGoal.abstract_info2 env fl fr
+      EcLowPhlGoal.abstract_info2_xf env fl fr
     in
 
     let ml, mr = inv.ml, inv.mr in
@@ -210,8 +266,15 @@ module FunAbsLow = struct
         with _ -> true
       in
 
-      let fo_l = EcEnv.Fun.by_xpath o_l env in
-      let fo_r = EcEnv.Fun.by_xpath o_r env in
+      (* The two oracles are called at the same indices. *)
+      let ids = oracle_idxvars hyps env o_l in
+      if List.compare_lengths ids (Fun.by_xpath o_r env).f_sig.fs_iparams <> 0 then
+        tc_error pf "the oracles do not have the same number of index parameters";
+      let xo_l = xfun_of_oracle ids o_l in
+      let xo_r = xfun_of_oracle ids o_r in
+
+      let fo_l = EcEnv.Fun.by_xfun xo_l env in
+      let fo_r = EcEnv.Fun.by_xfun xo_r env in
 
       let eq_params =
         f_eqparams
@@ -224,7 +287,7 @@ module FunAbsLow = struct
       let invs = if use then [eqglob; inv] else [inv] in
       let pre  = map_ts_inv (fun invs -> EcFol.f_ands (eq_params :: invs)) invs in
       let post = map_ts_inv (fun invs -> EcFol.f_ands (eq_res :: invs)) invs in
-      f_equivF pre (EcAst.xfun o_l) (EcAst.xfun o_r) post
+      (ids, f_equivF pre xo_l xo_r post)
     in
 
     let sg = List.map2 ospec (OI.allowed oil) (OI.allowed oir) in
@@ -244,19 +307,19 @@ end
 
 (* ------------------------------------------------------------------ *)
 let t_hoareF_abs_r inv tc =
-  let env = FApi.tc1_env tc in
+  let env, hyps, _ = FApi.tc1_eflat tc in
   let hf = tc1_as_hoareF tc in
-  let pre, post, sg = FunAbsLow.hoareF_abs_spec !!tc env hf.hf_f.xf_path inv in
+  let pre, post, sg = FunAbsLow.hoareF_abs_spec !!tc hyps env hf.hf_f inv in
 
-  let tactic tc = FApi.xmutate1 tc `FunAbs sg in
+  let tactic tc = mutate_abs tc `FunAbs sg in
   FApi.t_last tactic (EcPhlConseq.t_hoareF_conseq pre (POE.lift post) tc)
 
 let t_ehoareF_abs_r inv tc =
-  let env = FApi.tc1_env tc in
+  let env, hyps, _ = FApi.tc1_eflat tc in
   let hf = tc1_as_ehoareF tc in
-  let pre, post, sg = FunAbsLow.ehoareF_abs_spec !!tc env hf.ehf_f.xf_path inv in
+  let pre, post, sg = FunAbsLow.ehoareF_abs_spec !!tc hyps env hf.ehf_f inv in
 
-  let tactic tc = FApi.xmutate1 tc `FunAbs sg in
+  let tactic tc = mutate_abs tc `FunAbs sg in
   FApi.t_last tactic (EcPhlConseq.t_ehoareF_conseq pre post tc)
 
 (* ------------------------------------------------------------------ *)
@@ -267,9 +330,9 @@ let t_bdhoareF_abs_ge_r inv tc =
   match bhf.bhf_cmp with
   | FHge when f_equal (bhf_bd bhf).inv f_r1 ->
       let pre, post, sg =
-        FunAbsLow.bdhoareF_abs_spec !!tc env bhf.bhf_f.xf_path inv
+        FunAbsLow.bdhoareF_abs_spec !!tc env bhf.bhf_f inv
       in
-      let tactic tc = FApi.xmutate1 tc `FunAbs sg in
+      let tactic tc = mutate_abs tc `FunAbs sg in
       FApi.t_last tactic (EcPhlConseq.t_bdHoareF_conseq pre post tc)
 
   | _ -> tc_error !!tc "bound must \">= 1%%r\""
@@ -289,13 +352,13 @@ let t_bdhoareF_abs_r inv tc =
 
 (* ------------------------------------------------------------------ *)
 let t_equivF_abs_r inv tc =
-  let env = FApi.tc1_env tc in
+  let env, hyps, _ = FApi.tc1_eflat tc in
   let ef = tc1_as_equivF tc in
   let pre, post, sg =
-    FunAbsLow.equivF_abs_spec !!tc env ef.ef_fl.xf_path ef.ef_fr.xf_path inv
+    FunAbsLow.equivF_abs_spec !!tc hyps env ef.ef_fl ef.ef_fr inv
   in
 
-  let tactic tc = FApi.xmutate1 tc `FunAbs sg in
+  let tactic tc = mutate_abs tc `FunAbs sg in
     FApi.t_last tactic (EcPhlConseq.t_equivF_conseq pre post tc)
 
 (* -------------------------------------------------------------------- *)
@@ -307,11 +370,12 @@ let t_equivF_abs   = FApi.t_low1 "equiv-fun-abs"   t_equivF_abs_r
 (* -------------------------------------------------------------------- *)
 module UpToLow = struct
   (* ------------------------------------------------------------------ *)
-  let equivF_abs_upto pf env weakened_pre fl fr (bad: ss_inv) (invP: ts_inv) (invQ: ts_inv) =
+  let equivF_abs_upto pf hyps env weakened_pre (fl : xfun) (fr : xfun)
+      (bad: ss_inv) (invP: ts_inv) (invQ: ts_inv) =
     let weakened_pre = Option.value ~default:false weakened_pre in
-    
+
     let (topl, _fl, oil, sigl), (topr, _fr, oir, sigr) =
-      EcLowPhlGoal.abstract_info2 env fl fr
+      EcLowPhlGoal.abstract_info2_xf env fl fr
     in
 
     let ml, mr = invP.ml, invP.mr in
@@ -331,8 +395,16 @@ module UpToLow = struct
       check_oracle_use pf env topl o_l;
       check_oracle_use pf env topr o_r;
 
-      let fo_l = EcEnv.Fun.by_xpath o_l env in
-      let fo_r = EcEnv.Fun.by_xpath o_r env in
+      (* The two oracles are called at the same indices.  The three
+         subgoals of a pair of oracles have the same index variables. *)
+      let ids = oracle_idxvars hyps env o_l in
+      if List.compare_lengths ids (Fun.by_xpath o_r env).f_sig.fs_iparams <> 0 then
+        tc_error pf "the oracles do not have the same number of index parameters";
+      let xo_l = xfun_of_oracle ids o_l in
+      let xo_r = xfun_of_oracle ids o_r in
+
+      let fo_l = EcEnv.Fun.by_xfun xo_l env in
+      let fo_r = EcEnv.Fun.by_xfun xo_r env in
       let eq_params =
         ts_inv_eqparams
           fo_l.f_sig.fs_arg fo_l.f_sig.fs_anames ml
@@ -343,38 +415,39 @@ module UpToLow = struct
 
       let pre   = map_ts_inv EcFol.f_ands [map_ts_inv1 EcFol.f_not bad2; eq_params; invP] in
       let post  = map_ts_inv3 EcFol.f_if_simpl bad2 invQ (map_ts_inv2 f_and eq_res invP) in
-      let cond1 = f_equivF pre (EcAst.xfun o_l) (EcAst.xfun o_r) post in
+      let cond1 = f_equivF pre xo_l xo_r post in
       if not weakened_pre then
         let cond2 =
           let f_r1 = {m=invQ.ml; inv=f_r1} in
-          let concl = ts_inv_lower_left1 (fun bq -> (f_bdHoareF bq (EcAst.xfun o_l) bq FHeq f_r1)) invQ in
+          let concl = ts_inv_lower_left1 (fun bq -> (f_bdHoareF bq xo_l bq FHeq f_r1)) invQ in
           f_forall_mems_ss_inv (mr, abstract_mt)
             (map_ss_inv2 f_imp bad concl) in
         let cond3 =
           let f_r1 = {m=invQ.mr; inv=f_r1} in
           let bq = map_ts_inv2 f_and bad2 invQ in
-            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_bdHoareF bq (EcAst.xfun o_r) bq FHeq f_r1) bq) in
+            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_bdHoareF bq xo_r bq FHeq f_r1) bq) in
 
-        [cond1; cond2; cond3]
+        List.map (fun f -> (ids, f)) [cond1; cond2; cond3]
       else
         let cond2 =
-          let concl = ts_inv_lower_left1 (fun bq -> (f_hoareF bq (EcAst.xfun o_l) (POE.lift bq))) invQ in
+          let concl = ts_inv_lower_left1 (fun bq -> (f_hoareF bq xo_l (POE.lift bq))) invQ in
           f_forall_mems_ss_inv (mr, abstract_mt)
             (map_ss_inv2 f_imp bad concl) in
         let cond3 =
           let bq = map_ts_inv2 f_and bad2 invQ in
-            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_hoareF bq (EcAst.xfun o_r) (POE.lift bq)) bq) in
+            f_forall_mems_ss_inv (ml, abstract_mt) (ts_inv_lower_right1 (fun bq -> f_hoareF bq xo_r (POE.lift bq)) bq) in
 
-        [cond1; cond2; cond3]
+        List.map (fun f -> (ids, f)) [cond1; cond2; cond3]
     in
 
     let sg = List.map2 ospec (OI.allowed oil) (OI.allowed oir) in
     let sg = List.flatten sg in
     let lossless_a = if not weakened_pre then
-       [ lossless_hyps env topl fl.x_sub ]
+       [ lossless_hyps pf env topl fl.xf_path.x_sub fl.xf_idx ]
     else
-      [ f_losslessF (EcAst.xfun fl); f_losslessF (EcAst.xfun fr) ]
+      [ f_losslessF fl; f_losslessF fr ]
     in
+    let lossless_a = List.map (fun f -> ([], f)) lossless_a in
     let sg = lossless_a @ sg in
 
     let eq_params =
@@ -393,13 +466,13 @@ end
 
 (* -------------------------------------------------------------------- *)
 let t_equivF_abs_upto_r weakened_pre bad invP invQ tc =
-  let env = FApi.tc1_env tc in
+  let env, hyps, _ = FApi.tc1_eflat tc in
   let ef = tc1_as_equivF tc in
   let pre, post, sg =
-    UpToLow.equivF_abs_upto !!tc env weakened_pre ef.ef_fl.xf_path ef.ef_fr.xf_path bad invP invQ
+    UpToLow.equivF_abs_upto !!tc hyps env weakened_pre ef.ef_fl ef.ef_fr bad invP invQ
   in
 
-  let tactic tc = FApi.xmutate1 tc `FunUpto sg in
+  let tactic tc = mutate_abs tc `FunUpto sg in
   FApi.t_last tactic (EcPhlConseq.t_equivF_conseq pre post tc)
 
 let t_equivF_abs_upto = t_equivF_abs_upto_r

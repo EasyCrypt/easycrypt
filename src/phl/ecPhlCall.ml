@@ -501,7 +501,7 @@ let mk_inv_spec (_pf : proofenv) env inv fl fr =
   match NormMp.is_abstract_fun fl.xf_path env with
   | true ->
     let (topl, _, _, sigl),
-      (topr, _, _  , sigr) = EcLowPhlGoal.abstract_info2 env fl.xf_path fr.xf_path in
+      (topr, _, _  , sigr) = EcLowPhlGoal.abstract_info2_xf env fl fr in
     let eqglob = ts_inv_eqglob topl ml topr mr in
     let lpre = [eqglob;inv] in
     let eq_params =
@@ -691,7 +691,7 @@ let process_call (side, info) tc =
         let invP = ts_inv_rebind invP ml mr in
         let invQ = ts_inv_rebind invQ ml mr in
         let (topl,nfl,_,sigl),
-            (topr,nfr,_ ,sigr) = EcLowPhlGoal.abstract_info2 env fl.xf_path fr.xf_path in
+            (topr,nfr,_ ,sigr) = EcLowPhlGoal.abstract_info2_xf env fl fr in
         let fl = { fl with xf_path = nfl } in
         let fr = { fr with xf_path = nfr } in
         let eqglob = ts_inv_eqglob topl ml topr mr in

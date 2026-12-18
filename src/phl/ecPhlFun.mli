@@ -1,6 +1,5 @@
 (* -------------------------------------------------------------------- *)
 open EcParsetree
-open EcPath
 open EcModules
 open EcCoreGoal
 open EcAst
@@ -23,17 +22,19 @@ val process_fun_to_code   : FApi.backward
 
 (* -------------------------------------------------------------------- *)
 module FunAbsLow : sig
+  (* The subgoals come with the fresh index variables they quantify:
+     an abstract procedure may call its oracles at any index. *)
   val hoareF_abs_spec :
-       proofenv -> EcEnv.env -> xpath -> ss_inv
-    -> ss_inv * ss_inv * form list
+       proofenv -> EcEnv.LDecl.hyps -> EcEnv.env -> xfun -> ss_inv
+    -> ss_inv * ss_inv * (EcIdent.t list * form) list
 
   val bdhoareF_abs_spec :
-       proofenv -> EcEnv.env -> xpath -> ss_inv
-    -> ss_inv * ss_inv * form list
+       proofenv -> EcEnv.env -> xfun -> ss_inv
+    -> ss_inv * ss_inv * (EcIdent.t list * form) list
 
   val equivF_abs_spec :
-       proofenv -> EcEnv.env -> xpath -> xpath -> ts_inv
-    -> ts_inv * ts_inv * form list
+       proofenv -> EcEnv.LDecl.hyps -> EcEnv.env -> xfun -> xfun -> ts_inv
+    -> ts_inv * ts_inv * (EcIdent.t list * form) list
 end
 
 (* -------------------------------------------------------------------- *)

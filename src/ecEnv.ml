@@ -3351,6 +3351,35 @@ module LDecl = struct
     init hyps.le_init ~locals hyps.le_hyps.h_tvar
 
   (* ------------------------------------------------------------------ *)
+  (* Fresh index variables, one per base name: their names clash with
+     no index variable, local or hypothesis of [hyps], nor with each
+     other (index variables are referred to by name). *)
+  let fresh_idxvars hyps names =
+    let used s taken =
+         List.exists (fun x -> EcIdent.name x = s) taken
+      || List.exists (fun x -> EcIdent.name x = s) hyps.le_hyps.h_tvar.idxvars
+      || List.exists (fun x -> EcIdent.name x = s) hyps.le_hyps.h_tvar.tyvars
+      || EcBaseLogic.(List.exists
+           (fun (x, _) -> EcIdent.name x = s) hyps.le_hyps.h_local) in
+
+    let fresh1 taken s =
+      let s =
+        if not (used s taken) then s else
+          let rec aux n =
+            let s = Printf.sprintf "%s%d" s n in
+            if used s taken then aux (n+1) else s
+          in aux 0 in
+      let id = EcIdent.create s in (id :: taken, id)
+    in snd (List.map_fold fresh1 [] names)
+
+  (* Add index variables to [hyps]: they are universally quantified,
+     as the index variables of the lemma. *)
+  let add_idxvars ids hyps =
+    let tparams = hyps.le_hyps.h_tvar in
+    let tparams = { tparams with idxvars = tparams.idxvars @ ids } in
+    init hyps.le_init ~locals:hyps.le_hyps.h_local tparams
+
+  (* ------------------------------------------------------------------ *)
   let hyp_convert x check hyps =
     let module E = struct exception NoOp end in
 
