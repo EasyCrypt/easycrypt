@@ -177,7 +177,10 @@ module FunAbsLow = struct
 
   (* ------------------------------------------------------------------ *)
   let bdhoareF_abs_spec pf env f inv =
-    let (top, _, oi, _) = EcLowPhlGoal.abstract_info env f in
+    (* [nf] is [f] with procedure aliases followed: the lossless
+       hypothesis must be about the procedure of [top] that is actually
+       executed, not about the (possibly differently named) alias. *)
+    let (top, nf, oi, _) = EcLowPhlGoal.abstract_info env f in
     let fv = PV.fv env inv.m inv.inv in
 
     PV.check_depend env fv top;
@@ -186,7 +189,7 @@ module FunAbsLow = struct
       f_bdHoareF inv o inv FHge {m=inv.m;inv=f_r1} in
 
     let sg = List.map ospec (OI.allowed oi) in
-    (inv, inv, lossless_hyps env top f.x_sub :: sg)
+    (inv, inv, lossless_hyps env top nf.x_sub :: sg)
 
   (* ------------------------------------------------------------------ *)
   let equivF_abs_spec pf env fl fr (inv: ts_inv) =
@@ -310,7 +313,7 @@ module UpToLow = struct
   let equivF_abs_upto pf env weakened_pre fl fr (bad: ss_inv) (invP: ts_inv) (invQ: ts_inv) =
     let weakened_pre = Option.value ~default:false weakened_pre in
     
-    let (topl, _fl, oil, sigl), (topr, _fr, oir, sigr) =
+    let (topl, nfl, oil, sigl), (topr, _nfr, oir, sigr) =
       EcLowPhlGoal.abstract_info2 env fl fr
     in
 
@@ -371,7 +374,7 @@ module UpToLow = struct
     let sg = List.map2 ospec (OI.allowed oil) (OI.allowed oir) in
     let sg = List.flatten sg in
     let lossless_a = if not weakened_pre then
-       [ lossless_hyps env topl fl.x_sub ]
+       [ lossless_hyps env topl nfl.x_sub ]
     else
       [ f_losslessF fl; f_losslessF fr ]
     in
