@@ -71,7 +71,7 @@ let pr_le1 pr_m f args ev =
   f_eq (f_real_le pr f_r1) f_true
 
 let pr_sum env pr =
-  let prf = EcEnv.Fun.by_xpath pr.pr_fun env in
+  let prf = EcEnv.Fun.by_xfun pr.pr_fun env in
   let xty = prf.f_sig.fs_ret in
   let x = EcIdent.create "x" in
   let ev = pr.pr_event in
@@ -158,7 +158,7 @@ let select_pr_cmp on_cmp sid f =
     ->
       if on_cmp op
         && EcIdent.id_equal pr1.pr_mem pr2.pr_mem
-        && EcPath.x_equal pr1.pr_fun pr2.pr_fun
+        && EcAst.xf_equal pr1.pr_fun pr2.pr_fun
         && f_equal pr1.pr_args pr2.pr_args
         && Mid.set_disjoint f.f_fv sid
       then raise (FoundPr f)

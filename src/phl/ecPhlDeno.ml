@@ -57,7 +57,7 @@ let t_core_phoare_deno pre post tc =
 
   let pr = destr_pr f in
   let concl_e = f_bdHoareF pre pr.pr_fun post cmp {m;inv=bd} in
-  let fun_ = EcEnv.Fun.by_xpath pr.pr_fun env in
+  let fun_ = EcEnv.Fun.by_xfun pr.pr_fun env in
 
   (* building the substitution for the pre *)
   let sargs = PVM.add env pv_arg m pr.pr_args PVM.empty in
@@ -154,8 +154,8 @@ let t_equiv_deno_r pre post tc =
 
   let (prl, prr) = (destr_pr f1, destr_pr f2) in
   let concl_e = f_equivF pre prl.pr_fun prr.pr_fun post in
-  let funl = EcEnv.Fun.by_xpath prl.pr_fun env in
-  let funr = EcEnv.Fun.by_xpath prr.pr_fun env in
+  let funl = EcEnv.Fun.by_xfun prl.pr_fun env in
+  let funr = EcEnv.Fun.by_xfun prr.pr_fun env in
 
   (* building the substitution for the pre *)
   (* we substitute param by args and left by ml and right by mr *)
@@ -278,7 +278,7 @@ let destr_deno_bad env f =
     let fpr1, (fpr2, fpr3) = snd_map DestrReal.add (DestrReal.le f) in
     let _, pr2, pr3 = t3_map destr_pr (fpr1, fpr2, fpr3) in
 
-    if not (NormMp.x_equal env pr2.pr_fun pr3.pr_fun) then
+    if not (EcReduction.EqTest.for_xf env pr2.pr_fun pr3.pr_fun) then
       raise (DestrError "");
     (fpr1, fpr2, fpr3)
 
@@ -346,7 +346,7 @@ let destr_deno_bad2 env f =
     let lhs , rhs  = DestrReal.le f in
     let fpr1, fpr2 = DestrReal.sub (DestrReal.abs lhs) in
     let _pr1, pr2, prb = t3_map destr_pr (fpr1, fpr2, rhs) in
-      if not (NormMp.x_equal env pr2.pr_fun prb.pr_fun) then
+      if not (EcReduction.EqTest.for_xf env pr2.pr_fun prb.pr_fun) then
         raise (DestrError "pr");
       (fpr1, fpr2, rhs)
   with DestrError _ -> raise (DestrError "destr_deno_bad2")
@@ -442,7 +442,7 @@ let process_pre tc hyps prl prr pre post =
     let dof f a m mi gen_o =
       try
         let fv = PV.remove env pv_res (PV.fv env m post.inv) in
-        PV.iter (dopv m mi gen_o) (doglob m mi gen_o) (eqobs_inF_refl env f fv);
+        PV.iter (dopv m mi gen_o) (doglob m mi gen_o) (eqobs_inF_refl env f.xf_path fv);
         if not (EcReduction.EqTest.for_type env a.f_ty tunit) then
           push (map_ts_inv1 (fun f -> f_eq f a) (gen_o (f_pvarg a.f_ty m)))
       with EcCoreGoal.TcError _ | EqObsInError -> () in

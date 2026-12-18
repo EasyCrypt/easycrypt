@@ -305,6 +305,13 @@ let x_subst (s : f_subst) (x : xpath) : xpath =
   EcPath.x_subst_abs s.fs_mod x
 
 (* -------------------------------------------------------------------- *)
+let xf_subst (s : f_subst) (xf : xfun) : xfun =
+  let xf_path = x_subst s xf.xf_path in
+  let xf_idx  = List.Smart.map (tindex_subst_ s) xf.xf_idx in
+  if xf_path == xf.xf_path && xf_idx == xf.xf_idx then xf
+  else { xf_path; xf_idx; }
+
+(* -------------------------------------------------------------------- *)
 let pv_subst (s : f_subst) (pv : prog_var) : prog_var =
   pv_subst (x_subst s) pv
 
@@ -407,7 +414,7 @@ let rec s_subst_top (s : f_subst) : stmt -> stmt =
 
     | Scall (olv, mp, args) ->
       let olv'  = olv |> OSmart.omap lv_subst in
-      let mp'   = EcPath.x_subst_abs s.fs_mod mp in
+      let mp'   = xf_subst s mp in
       let args' = List.Smart.map e_subst args in
 
       i_call (olv', mp', args')
@@ -545,7 +552,7 @@ module Fsubst = struct
       end
 
     | FhoareF hf ->
-      let hf_f   = x_subst s hf.hf_f in
+      let hf_f   = xf_subst s hf.hf_f in
       let (s, m) = add_m_binding s hf.hf_m in
       let hf_pr  = f_subst ~tx s (hf_pr hf).inv in
       let hf_po = POE.map (f_subst ~tx s) (hf_po hf).hsi_inv in
@@ -559,7 +566,7 @@ module Fsubst = struct
       f_hoareS mt {m;inv=hs_pr} hs_s {hsi_m=m;hsi_inv=hs_po}
 
     | FeHoareF hf ->
-      let hf_f  = x_subst s hf.ehf_f in
+      let hf_f  = xf_subst s hf.ehf_f in
       let (s, m) = add_m_binding s hf.ehf_m in
       let hf_pr = f_subst ~tx s (ehf_pr hf).inv in
       let hf_po = f_subst ~tx s (ehf_po hf).inv in
@@ -573,7 +580,7 @@ module Fsubst = struct
       f_eHoareS mt {m;inv=hs_pr} hs_s {m;inv=hs_po}
 
     | FbdHoareF hf ->
-      let hf_f  = x_subst s hf.bhf_f in
+      let hf_f  = xf_subst s hf.bhf_f in
       let (s, m) = add_m_binding s hf.bhf_m in
       let hf_pr = f_subst ~tx s (bhf_pr hf).inv in
       let hf_po = f_subst ~tx s (bhf_po hf).inv in
@@ -590,8 +597,8 @@ module Fsubst = struct
       f_bdHoareS (snd hs_m) {m;inv=hs_pr} hs_s {m;inv=hs_po} hs.bhs_cmp {m;inv=hs_bd}
 
     | FequivF ef ->
-      let ef_fl = x_subst s ef.ef_fl in
-      let ef_fr = x_subst s ef.ef_fr in
+      let ef_fl = xf_subst s ef.ef_fl in
+      let ef_fr = xf_subst s ef.ef_fr in
       let (s, ml) = add_m_binding s ef.ef_ml in
       let (s, mr) = add_m_binding s ef.ef_mr in
       let ef_pr = f_subst ~tx s (ef_pr ef).inv in
@@ -608,8 +615,8 @@ module Fsubst = struct
       f_equivS mlt mrt {ml;mr;inv=es_pr} es_sl es_sr {ml;mr;inv=es_po}
 
     | FeagerF eg ->
-      let eg_fl = x_subst s eg.eg_fl in
-      let eg_fr = x_subst s eg.eg_fr in
+      let eg_fl = xf_subst s eg.eg_fl in
+      let eg_fr = xf_subst s eg.eg_fr in
       let eg_sl = s_subst s eg.eg_sl in
       let eg_sr = s_subst s eg.eg_sr in
       let (s, ml) = add_m_binding s eg.eg_ml in
@@ -620,7 +627,7 @@ module Fsubst = struct
 
     | Fpr pr ->
       let pr_mem   = m_subst s pr.pr_mem in
-      let pr_fun   = x_subst s pr.pr_fun in
+      let pr_fun   = xf_subst s pr.pr_fun in
       let pr_args  = f_subst ~tx s pr.pr_args in
       let ev = pr.pr_event in
       let (s, m) = add_m_binding s ev.m in
@@ -735,6 +742,7 @@ module Fsubst = struct
   (* Wrapper functions                                                  *)
   (* ------------------------------------------------------------------ *)
   let x_subst = x_subst
+  let xf_subst = xf_subst
   let pv_subst = pv_subst
 
   let f_subst_init  = f_subst_init

@@ -115,13 +115,13 @@ val f_exists_mems : (EcIdent.t * memtype) list -> form -> form
 val f_hoareF_r : sHoareF -> form
 val f_hoareS_r : sHoareS -> form
 
-val f_hoareF : ss_inv -> xpath -> hs_inv -> form
+val f_hoareF : ss_inv -> xfun -> hs_inv -> form
 val f_hoareS : memtype -> ss_inv -> stmt -> hs_inv -> form
 
 val f_eHoareF_r : eHoareF -> form
 val f_eHoareS_r : eHoareS -> form
 
-val f_eHoareF : ss_inv -> xpath -> ss_inv -> form
+val f_eHoareF : ss_inv -> xfun -> ss_inv -> form
 val f_eHoareS : memtype -> ss_inv -> EcCoreModules.stmt -> ss_inv -> form
 
 (* soft-constructors - eager *)
@@ -132,22 +132,22 @@ val hoarecmp_opp : hoarecmp -> hoarecmp
 val f_bdHoareF_r : bdHoareF -> form
 val f_bdHoareS_r : bdHoareS -> form
 
-val f_bdHoareF : ss_inv -> xpath -> ss_inv -> hoarecmp -> ss_inv -> form
+val f_bdHoareF : ss_inv -> xfun -> ss_inv -> hoarecmp -> ss_inv -> form
 val f_bdHoareS : memtype -> ss_inv -> stmt -> ss_inv -> hoarecmp -> ss_inv -> form
 
 (* soft-constructors - equiv *)
 val f_equivF_r : equivF -> form
 val f_equivS_r : equivS -> form
 
-val f_equivF : ts_inv -> xpath -> xpath -> ts_inv -> form
+val f_equivF : ts_inv -> xfun -> xfun -> ts_inv -> form
 val f_equivS : memtype -> memtype -> ts_inv -> stmt -> stmt -> ts_inv -> form
 
 (* soft-constructors - eager *)
-val f_eagerF : ts_inv -> stmt -> xpath -> xpath -> stmt -> ts_inv -> form
+val f_eagerF : ts_inv -> stmt -> xfun -> xfun -> stmt -> ts_inv -> form
 
 (* soft-constructors - Pr *)
 val f_pr_r : pr -> form
-val f_pr   : memory -> xpath -> form -> ss_inv -> form
+val f_pr   : memory -> xfun -> form -> ss_inv -> form
 
 (* soft-constructors - unit *)
 val f_tt : form

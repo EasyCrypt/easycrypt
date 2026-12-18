@@ -72,8 +72,8 @@ let t_rewrite_equiv
   in
 
   (* Make sure the function call matches the equiv target *)
-  if not (EcEnv.NormMp.x_equal env old_func func) then
-    rwe_error (RWE_InvalidFunction (func, old_func));
+  if not (EcReduction.EqTest.for_xf env old_func func) then
+    rwe_error (RWE_InvalidFunction (func.xf_path, old_func.xf_path));
 
   (* Construct the new program that we want *)
   let rargs, rlv = odfl (largs, llv) rargslv in
@@ -150,7 +150,7 @@ let process_rewrite_equiv info tc =
     | Some (pargs, pres) ->
         begin
           try
-            let proc = EcEnv.Fun.by_xpath new_func env in
+            let proc = EcEnv.Fun.by_xfun new_func env in
             let subenv = EcEnv.Memory.push_active_ss mem env in
             let ue = EcUnify.UniEnv.create (Some { idxvars = []; tyvars = [] }) in
             let args, ret_ty = EcTyping.trans_args subenv ue (loc pargs) proc.f_sig (unloc pargs) in

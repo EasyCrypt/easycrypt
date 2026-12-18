@@ -53,7 +53,7 @@ let rec check_bad_true env bad s =
       badassign i env bad lv
     | Scall (lv, f, _) ->
        oiter (badassign i env bad) lv;
-       check_f_bad_true env bad f
+       check_f_bad_true env bad f.xf_path
     | Sif (_, c1, c2) ->
       check_bad_true env bad c1.s_node;
       check_bad_true env bad c2.s_node
@@ -126,7 +126,8 @@ and i_upto env alpha bad i1 i2 =
     omap_dfl (check_not_bad env bad) true lv2 &&
     oall2 (EqTest.for_lv env) lv1 lv2 &&
     List.all2 (EqTest.for_expr env ~alpha) e1 e2 &&
-    f_upto env bad f1 f2
+    xf_idx_equal f1 f2 &&
+    f_upto env bad f1.xf_path f2.xf_path
 
   | Sif (a1, b1, c1), Sif(a2, b2, c2) ->
     EqTest.for_expr env ~alpha a1 a2 &&
@@ -246,7 +247,8 @@ let t_uptobad_r tc =
     with DestrError _ ->
       tc_error !!tc ~who:"byupto" "the event should have the form \"E /\ !bad\" or \"!bad\""
   in
-  begin match f_upto_init env bad pr1.pr_fun pr2.pr_fun with
+  begin match (   xf_idx_equal pr1.pr_fun pr2.pr_fun
+               && f_upto_init env bad pr1.pr_fun.xf_path pr2.pr_fun.xf_path) with
   | false -> tc_error !!tc ~who:"byupto" "the two functions are not equal upto bad"
   | true -> ()
   | exception BadAssign (f, i) ->

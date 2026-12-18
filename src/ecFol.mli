@@ -12,7 +12,7 @@ include module type of struct include EcCoreSubst end
 val f_bind_mod : f_subst -> EcIdent.t -> EcPath.mpath -> EcEnv.env -> f_subst
 
 (* -------------------------------------------------------------------- *)
-val f_losslessF: xpath -> form
+val f_losslessF: xfun -> form
 
 val f_eqparams:
      EcTypes.ty -> ovariable list -> memory

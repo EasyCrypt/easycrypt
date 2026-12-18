@@ -177,7 +177,7 @@ let rec translate_i (env : senv) (cont : senv -> mode * expr) (i : instr) =
 
      end
 
-  | Scall (Some lv, ({ x_top = { m_top = `Concrete (p, _) }; x_sub = f } as xp), args)  ->
+  | Scall (Some lv, { xf_path = { x_top = { m_top = `Concrete (p, _) }; x_sub = f } as xp; xf_idx = [] }, args)  ->
       let fd   = oget (EcEnv.Fun.by_xpath_opt xp env.env) in
       let args = translate_e env (e_tuple args) in
       let op   = EcPath.pqname (oget (EcPath.prefix p)) f in

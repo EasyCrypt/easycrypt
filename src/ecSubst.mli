@@ -61,6 +61,7 @@ val subst_exception : subst -> exception_ -> exception_
 val subst_path         : subst -> path  -> path
 val subst_mpath        : subst -> mpath -> mpath
 val subst_xpath        : subst -> xpath -> xpath
+val subst_xfun         : subst -> xfun -> xfun
 val subst_function     : subst -> function_ -> function_
 val subst_module       : subst -> module_expr -> module_expr
 val subst_top_module   : subst -> top_module_expr -> top_module_expr

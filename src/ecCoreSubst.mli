@@ -112,6 +112,7 @@ module Fsubst : sig
   val lp_subst     : lpattern    subst_binder
   val mp_subst     : mpath       substitute
   val x_subst      : xpath       substitute
+  val xf_subst     : xfun        substitute
   val pv_subst     : prog_var    substitute
   val s_subst      : stmt        substitute
   val e_subst      : expr        substitute

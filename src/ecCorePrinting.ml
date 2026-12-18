@@ -50,6 +50,7 @@ module type PrinterAPI = sig
   val pp_local   : ?fv:Sid.t -> PPEnv.t -> ident pp
   val pp_opname  : PPEnv.t -> path pp
   val pp_funname : PPEnv.t -> xpath pp
+  val pp_xfun    : PPEnv.t -> EcAst.xfun pp
   val pp_topmod  : PPEnv.t -> mpath pp
   val pp_expr    : PPEnv.t -> expr pp
   val pp_form    : PPEnv.t -> form pp

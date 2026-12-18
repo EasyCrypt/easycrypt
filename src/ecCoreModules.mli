@@ -39,7 +39,7 @@ val s_fv      : stmt -> int EcIdent.Mid.t
 (* -------------------------------------------------------------------- *)
 val i_asgn     : lvalue * expr -> instr
 val i_rnd      : lvalue * expr -> instr
-val i_call     : lvalue option * xpath * expr list -> instr
+val i_call     : lvalue option * xfun * expr list -> instr
 val i_if       : expr * stmt * stmt -> instr
 val i_while    : expr * stmt -> instr
 val i_match    : expr * ((EcIdent.t * ty) list * stmt) list -> instr
@@ -48,7 +48,7 @@ val i_abstract : EcIdent.t -> instr
 
 val s_asgn     : lvalue * expr -> stmt
 val s_rnd      : lvalue * expr -> stmt
-val s_call     : lvalue option * xpath * expr list -> stmt
+val s_call     : lvalue option * xfun * expr list -> stmt
 val s_if       : expr * stmt * stmt -> stmt
 val s_while    : expr * stmt -> stmt
 val s_match    : expr * ((EcIdent.t * ty) list * stmt) list -> stmt
@@ -63,7 +63,7 @@ val rstmt : instr list -> stmt
 (* the following functions raise Not_found if the argument does not match *)
 val destr_asgn   : instr -> lvalue * expr
 val destr_rnd    : instr -> lvalue * expr
-val destr_call   : instr -> lvalue option * xpath * expr list
+val destr_call   : instr -> lvalue option * xfun * expr list
 val destr_if     : instr -> expr * stmt * stmt
 val destr_while  : instr -> expr * stmt
 val destr_match  : instr -> expr * ((EcIdent.t * ty) list * stmt) list
@@ -108,6 +108,8 @@ val get_expression_of_instruction : instr -> (expr * instr_with_expr * (expr -> 
 (* -------------------------------------------------------------------- *)
 type funsig = {
   fs_name   : symbol;
+  fs_iparams: EcIdent.t list;    (* index parameters, bound in the
+                                  * signature and in the body *)
   fs_arg    : EcTypes.ty;
   fs_anames : ovariable list;
   fs_ret    : EcTypes.ty;

@@ -8,7 +8,7 @@ val compute_hoare_call_post :
      EcEnv.LDecl.hyps
   -> EcMemory.memory
   -> form * exnpost
-  -> lvalue option * EcPath.xpath * expr list
+  -> lvalue option * EcAst.xfun * expr list
   -> exnpost
   -> form
 
@@ -18,8 +18,8 @@ val compute_equiv_call_post :
   -> EcMemory.memory * EcMemory.memory
   -> form * form
   -> ?mods:(EcPV.PV.t * EcPV.PV.t)
-  -> EcModules.lvalue option * EcPath.xpath * EcTypes.expr list
-  -> EcModules.lvalue option * EcPath.xpath * EcTypes.expr list
+  -> EcModules.lvalue option * EcAst.xfun * EcTypes.expr list
+  -> EcModules.lvalue option * EcAst.xfun * EcTypes.expr list
   -> form
   -> form
 
@@ -29,7 +29,7 @@ val compute_equiv1_call_post :
   -> side
   -> EcMemory.memory * EcMemory.memory
   -> form * form
-  -> EcModules.lvalue option * EcPath.xpath * EcTypes.expr list
+  -> EcModules.lvalue option * EcAst.xfun * EcTypes.expr list
   -> form
   -> form
    

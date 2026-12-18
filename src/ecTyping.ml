@@ -291,7 +291,7 @@ let (_i_inuse, s_inuse, se_inuse) =
 
     | Scall (lv, p, es) -> begin
       let map = List.fold_left se_inuse map es in
-      let map = add_call map p in
+      let map = add_call map p.xf_path in
       let map = lv |> ofold ((^~) lv_inuse) map in
         map
     end
@@ -1750,6 +1750,10 @@ let trans_gamepath (env : EcEnv.env) gp =
           tyerror gp.pl_loc env (UnknownFunName (modsymb, funsymb));
         EcPath.xpath mpath funsymb
 
+(* A procedure of a judgment, with its index instantiation. *)
+let trans_gamexfun (env : EcEnv.env) gp : EcAst.xfun =
+  EcAst.xfun (trans_gamepath env gp)
+
 (* -------------------------------------------------------------------- *)
 let trans_exception (env : EcEnv.env) (name : pqsymbol) =
   let symb = unloc name in
@@ -2186,6 +2190,7 @@ and transmodsig_body
       assert (rname = name.pl_desc);
 
       let sig_ = { fs_name   = name.pl_desc;
+                   fs_iparams= [];
                    fs_arg    = ttuple (List.map ov_type tyargs);
                    fs_anames = tyargs;
                    fs_ret    = resty; }
@@ -2769,6 +2774,7 @@ and transstruct1 (env : EcEnv.env) (st : pstructure_item located) =
         { f_name   = decl.pfd_name.pl_desc;
           f_sig    = {
             fs_name   = decl.pfd_name.pl_desc;
+            fs_iparams= [];
             fs_arg    = ttuple (List.map (fun vd -> vd.v_type) params);
             fs_anames = List.map ovar_of_var params;
             fs_ret    = retty;
@@ -3012,13 +3018,13 @@ and transinstr
 
   | PScall (None, name, args) ->
       let (fpath, args, _rty) = transcall name (unloc args) in
-      [ i_call (None, fpath, args) ]
+      [ i_call (None, EcAst.xfun fpath, args) ]
 
   | PScall (Some lvalue, name, args) ->
       let lvalue, lty = translvalue ue env lvalue in
       let (fpath, args, rty) = transcall name (unloc args) in
       unify_or_fail env ue name.pl_loc ~expct:lty rty;
-      [ i_call_lv i.pl_loc env lvalue fpath args ]
+      [ i_call_lv i.pl_loc env lvalue (EcAst.xfun fpath) args ]
 
   | PSif ((pe, s), cs, sel) -> begin
       let rec for1_i (pe, s) sel =
@@ -3757,8 +3763,8 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
         if mode <> `Form then
           tyerror f.pl_loc env (NotAnExpression `Pr);
 
-        let fpath = trans_gamepath env gp in
-        let fun_  = EcEnv.Fun.by_xpath fpath env in
+        let fpath = trans_gamexfun env gp in
+        let fun_  = EcEnv.Fun.by_xfun fpath env in
         let args,_ =
           transcall (fun f -> let f = transf env f in f, f.f_ty)
             env ue f.pl_loc fun_.f_sig args in
@@ -3773,7 +3779,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
     | PFhoareF (m, pre, gp, post) ->
         if mode <> `Form then
           tyerror f.pl_loc env (NotAnExpression `Logic);
-        let fpath = trans_gamepath env gp in
+        let fpath = trans_gamexfun env gp in
         let m = odfl "&hr" (omap unloc m) in
         let m = EcIdent.create m in
         let penv, qenv = EcEnv.Fun.hoareF m fpath env in
@@ -3791,7 +3797,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
           tyerror f.pl_loc env (NotAnExpression `Logic);
         let m = odfl "&hr" (omap unloc m) in
         let m = EcIdent.create m in
-        let fpath = trans_gamepath env gp in
+        let fpath = trans_gamexfun env gp in
         let penv, qenv = EcEnv.Fun.hoareF m fpath env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in
@@ -3804,7 +3810,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
           tyerror f.pl_loc env (NotAnExpression `Logic);
         let m = odfl "&hr" (omap unloc m) in
         let m = EcIdent.create m in
-        let fpath = trans_gamepath env gp in
+        let fpath = trans_gamexfun env gp in
         let penv, qenv = EcEnv.Fun.hoareF m fpath env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in
@@ -3818,7 +3824,7 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
     | PFlsless gp ->
         if mode <> `Form then
           tyerror f.pl_loc env (NotAnExpression `LL);
-        let fpath = trans_gamepath env gp in
+        let fpath = trans_gamexfun env gp in
           f_losslessF fpath
 
     | PFequivF (ml, mr, pre, (gp1, gp2), post) ->
@@ -3828,8 +3834,8 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
         let ml = EcIdent.create ml in
         let mr = odfl "&2" (omap unloc mr) in
         let mr = EcIdent.create mr in
-        let fpath1 = trans_gamepath env gp1 in
-        let fpath2 = trans_gamepath env gp2 in
+        let fpath1 = trans_gamexfun env gp1 in
+        let fpath2 = trans_gamexfun env gp2 in
         let penv, qenv = EcEnv.Fun.equivF ml mr fpath1 fpath2 env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in
@@ -3844,8 +3850,8 @@ and trans_form_or_pattern env mode ?mv ?ps ue pf tt =
         let ml = EcIdent.create ml in
         let mr = odfl "&2" (omap unloc mr) in
         let mr = EcIdent.create mr in
-        let fpath1 = trans_gamepath env gp1 in
-        let fpath2 = trans_gamepath env gp2 in
+        let fpath1 = trans_gamexfun env gp1 in
+        let fpath2 = trans_gamexfun env gp2 in
         let penv, qenv = EcEnv.Fun.equivF ml mr fpath1 fpath2 env in
         let pre'  = transf penv pre in
         let post' = transf qenv post in

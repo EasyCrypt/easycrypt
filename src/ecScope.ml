@@ -1636,7 +1636,7 @@ module Op = struct
              (List.map (fun (x, ty) -> (x, GTty ty)) ((resx, sig_.fs_ret) :: locs))
              (f_eq
                 (f_pr prmem
-                   f
+                   (EcAst.xfun f)
                    (f_tuple (List.map (fun (x, ty) -> f_local x ty) locs))
                    (map_ss_inv1 (fun r -> f_eq r resv) res))
                 mu))
@@ -1675,7 +1675,7 @@ module Op = struct
                 {m;inv=(f_eq
                    args.inv
                    (f_tuple (List.map (fun (x, ty) -> f_local x ty) locs)))}
-                f
+                (EcAst.xfun f)
                 {hsi_m=m;hsi_inv= POE.empty post})
          in
 

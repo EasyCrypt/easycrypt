@@ -546,6 +546,7 @@ and i_write_v ?(except=Sx.empty) env ((seen, w) as sw) i =
   | Sraise _      -> sw
 
   | Scall(lp,f,_) ->
+    let f = f.xf_path in
     if Sx.mem f except then sw else
       let w  = match lp with None -> w | Some lp -> lp_write_r env w lp in
       f_write_v ~except env (seen, w) f
@@ -619,7 +620,7 @@ and i_read_v env (seen, r) i =
 
   | Scall (_lp, f, es) ->
       let r = List.fold_left (e_read_r env) r es in
-      f_read_v env (seen, r) f
+      f_read_v env (seen, r) f.xf_path
 
   | Sif (e, s1, s2) ->
       List.fold_left (s_read_v env) (seen, e_read_r env r e) [s1; s2]
@@ -1216,7 +1217,7 @@ and i_eqobs_in_refl env i eqo =
       | Some lv -> remove_refl env lv eqo in
     let geqo = PV.global eqo in
     let leqo = PV.local  eqo in
-    let geqi = eqobs_inF_refl env f geqo in
+    let geqi = eqobs_inF_refl env f.xf_path geqo in
     let eqi  = List.fold_left (add_eqs_refl env) (PV.union leqo geqi) args in
     eqi
 

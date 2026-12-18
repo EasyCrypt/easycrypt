@@ -98,7 +98,7 @@ and callable_oracles_sx env modv os ss =
 
 and callable_oracles_i env modv os i =
   match i.i_node with
-    | Scall  (_, f, _)   -> callable_oracles_f  env modv os f
+    | Scall  (_, f, _)   -> callable_oracles_f  env modv os f.xf_path
     | Swhile (_, s)      -> callable_oracles_s  env modv os s
     | Smatch (_, b)      -> callable_oracles_sx env modv os (List.map snd b)
     | Sif    (_, s1, s2) -> callable_oracles_sx env modv os [s1; s2]
@@ -126,7 +126,7 @@ let t_failure_event_r (at_pos, cntr, ash, q, f_event, pred_specs, inv) tc =
     | _ -> tc_error !!tc "a goal of the form Pr[ _ ] <= _ is required"
   in
 
-  let f  = NormMp.norm_xfun env pr.pr_fun in
+  let f  = NormMp.norm_xf env pr.pr_fun in
   let ev = pr.pr_event in
 
   let memenv, (fsig, fdef), _ =
@@ -175,7 +175,7 @@ let t_failure_event_r (at_pos, cntr, ash, q, f_event, pred_specs, inv) tc =
      are equal to the initial memory *)
 
   let init_goal =
-    let xs,gs = PV.ntr_elements (f_read env f) in
+    let xs,gs = PV.ntr_elements (f_read env f.xf_path) in
     let m = fst memenv in
     let pr_m = pr.pr_mem in
     let f_xeq (x,ty) = map_ss_inv2 f_eq (f_pvar x ty m) {m;inv=(f_pvar x ty pr_m).inv} in
@@ -209,7 +209,7 @@ let t_failure_event_r (at_pos, cntr, ash, q, f_event, pred_specs, inv) tc =
       let pre = map_ss_inv2 f_and_simpl pre inv in
       let pre = map_ss_inv2 f_and_simpl pre some_p in
       let post = f_event in
-      f_bdHoareF pre o post FHle bound
+      f_bdHoareF pre (EcAst.xfun o) post FHle bound
     in
     let old_cntr_id = EcIdent.create "c" in
     let old_b_id = EcIdent.create "b" in
@@ -223,7 +223,7 @@ let t_failure_event_r (at_pos, cntr, ash, q, f_event, pred_specs, inv) tc =
       let post = map_ss_inv2 f_int_lt old_cntr cntr in
       let post = map_ss_inv2 f_and_simpl post inv in
       let post = { hsi_m = post.m; hsi_inv = POE.empty post.inv; } in
-      f_forall_simpl [old_cntr_id,GTty tint] (f_hoareF pre o post)
+      f_forall_simpl [old_cntr_id,GTty tint] (f_hoareF pre (EcAst.xfun o) post)
     in
     let cntr_stable_goal =
       let old_cntr = {m=cntr.m;inv=old_cntr} in
@@ -238,7 +238,7 @@ let t_failure_event_r (at_pos, cntr, ash, q, f_event, pred_specs, inv) tc =
       let post = { hsi_m = post.m; hsi_inv = POE.empty post.inv; } in
         f_forall_simpl
           [old_b_id,GTty tbool; old_cntr_id,GTty tint]
-          (f_hoareF pre o post)
+          (f_hoareF pre (EcAst.xfun o) post)
     in
     [not_F_to_F_goal;cntr_decr_goal;cntr_stable_goal]
   in
@@ -288,7 +288,7 @@ let process_fel at_pos (infos : fel_info) tc =
   let process_pred (f,pre) =
     let env  = LDecl.toenv hyps in
     let f    = EcTyping.trans_gamepath env f in
-    let penv = fst (LDecl.hoareF m f hyps) in
+    let penv = fst (LDecl.hoareF m (EcAst.xfun f) hyps) in
       (f, {m;inv=TTC.pf_process_form !!tc penv tbool pre})
   in
 

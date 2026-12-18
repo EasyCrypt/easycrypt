@@ -40,7 +40,7 @@ let while_info env e s =
     | Scall (lp, f, es) ->
         let r = List.fold_left (e_read_r env) r es in
         let w = match lp with None -> w | Some lp -> lp_write_r env w lp in
-        let f = EcEnv.NormMp.norm_xfun env f in
+        let f = EcEnv.NormMp.norm_xfun env f.xf_path in
         (w, r, Sx.add f c)
 
     | Sraise _ ->

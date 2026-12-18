@@ -1080,7 +1080,7 @@ and trans_pr ((genv,lenv) as env) {pr_mem; pr_fun; pr_args; pr_event} =
   let warg = trans_form_b env pr_args in
 
   (* Translate the procedure *)
-  let xp = NormMp.norm_xfun genv.te_env pr_fun in
+  let xp = NormMp.norm_xfun genv.te_env pr_fun.xf_path in
   let _, mt = EcEnv.Fun.prF_memenv (EcIdent.create "&dummy") pr_fun genv.te_env in
   let tyr = ty_distr ty_mem in
   let ls =
@@ -1826,7 +1826,7 @@ module Frequency = struct
       | FeagerF _ -> ()
 
       | Fpr pr ->
-        sf := Sx.add pr.pr_fun !sf;
+        sf := Sx.add pr.pr_fun.xf_path !sf;
         doit pr.pr_event.inv; doit pr.pr_args in
     doit f;
     if not (Sx.is_empty !sf) then sp := Sp.add CI_Distr.p_mu !sp;
@@ -1906,7 +1906,7 @@ module Frequency = struct
       | Fapp     (e, es)      -> List.iter add (e :: es)
       | Ftuple   es           -> List.iter add es
       | Fproj    (e, _)       -> add e
-      | Fpr      pr           -> addx pr.pr_fun;add pr.pr_event.inv;add pr.pr_args
+      | Fpr      pr           -> addx pr.pr_fun.xf_path;add pr.pr_event.inv;add pr.pr_args
       | _ -> () in
     add form
 

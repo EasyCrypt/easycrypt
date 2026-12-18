@@ -96,7 +96,7 @@ module Subst : sig
 
   val subst          : subst -> form -> form
   val subst_ty       : subst -> ty -> ty
-  val subst_xpath    : subst -> EcPath.xpath -> EcPath.xpath
+  val subst_xfun     : subst -> xfun -> xfun
   val subst_m        : subst -> ident -> ident
   val subst_me       : subst -> EcMemory.memenv -> EcMemory.memenv
   val subst_lpattern : subst -> lpattern -> subst * lpattern
@@ -115,7 +115,7 @@ end = struct
   let subst_id       = Fsubst.f_subst_id
   let subst          = Fsubst.f_subst ?tx:None
   let subst_ty       = ty_subst
-  let subst_xpath    = Fsubst.x_subst
+  let subst_xfun     = Fsubst.xf_subst
   let subst_m        = Fsubst.m_subst
   let subst_me       = Fsubst.me_subst
   let subst_lpattern = Fsubst.lp_subst
@@ -237,8 +237,8 @@ type args = Args.args
 
 (* -------------------------------------------------------------------- *)
 let norm_xfun st s f =
-  let f  = Subst.subst_xpath s f in
-  if st.st_ri.modpath then EcEnv.NormMp.norm_xfun st.st_env f else f
+  let f  = Subst.subst_xfun s f in
+  if st.st_ri.modpath then EcEnv.NormMp.norm_xf st.st_env f else f
 
 let norm_stmt s c  = Subst.subst_stmt s c
 let norm_me   s me = Subst.subst_me s me

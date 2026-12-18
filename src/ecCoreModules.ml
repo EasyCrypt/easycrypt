@@ -449,6 +449,8 @@ let mr_mpaths_fv (m : mr_mpaths) : int Mid.t =
 (* -------------------------------------------------------------------- *)
 type funsig = {
   fs_name   : symbol;
+  fs_iparams: EcIdent.t list;    (* index parameters, bound in the
+                                  * signature and in the body *)
   fs_arg    : EcTypes.ty;
   fs_anames : ovariable list;
   fs_ret    : EcTypes.ty;

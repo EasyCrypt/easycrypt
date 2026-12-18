@@ -69,6 +69,14 @@ and targs = {
   types   : ty list;
 }
 
+(* A procedure, together with the instantiation of its index
+   parameters.  The [xpath] alone names the procedure: it is the one
+   used for program variables, read/write/call sets and restrictions. *)
+and xfun = {
+  xf_path : EcPath.xpath;
+  xf_idx  : tindex list;
+}
+
 (* -------------------------------------------------------------------- *)
 and ovariable = {
   ov_name : EcSymbols.symbol option;
@@ -123,7 +131,7 @@ and instr = {
 and instr_node =
   | Sasgn     of lvalue * expr
   | Srnd      of lvalue * expr
-  | Scall     of lvalue option * EcPath.xpath * expr list
+  | Scall     of lvalue option * xfun * expr list
   | Sif       of expr * stmt * stmt
   | Swhile    of expr * stmt
   | Smatch    of expr * ((EcIdent.t * ty) list * stmt) list
@@ -223,8 +231,8 @@ and eagerF = {
   eg_mr : memory;
   eg_pr : form;
   eg_sl : stmt;  (* No local program variables *)
-  eg_fl : EcPath.xpath;
-  eg_fr : EcPath.xpath;
+  eg_fl : xfun;
+  eg_fr : xfun;
   eg_sr : stmt;  (* No local program variables *)
   eg_po : form
 }
@@ -233,8 +241,8 @@ and equivF = {
   ef_ml : memory;
   ef_mr : memory;
   ef_pr : form;
-  ef_fl : EcPath.xpath;
-  ef_fr : EcPath.xpath;
+  ef_fl : xfun;
+  ef_fr : xfun;
   ef_po : form;
 }
 
@@ -249,7 +257,7 @@ and equivS = {
 and sHoareF = {
   hf_m  : memory;
   hf_pr : form;
-  hf_f  : EcPath.xpath;
+  hf_f  : xfun;
   hf_po : exnpost;
 }
 
@@ -263,7 +271,7 @@ and sHoareS = {
 and eHoareF = {
   ehf_m   : memory;
   ehf_pr  : form;
-  ehf_f   : EcPath.xpath;
+  ehf_f   : xfun;
   ehf_po  : form;
 }
 
@@ -277,7 +285,7 @@ and eHoareS = {
 and bdHoareF = {
   bhf_m   : memory;
   bhf_pr  : form;
-  bhf_f   : EcPath.xpath;
+  bhf_f   : xfun;
   bhf_po  : form;
   bhf_cmp : hoarecmp;
   bhf_bd  : form;
@@ -299,7 +307,7 @@ and ss_inv = {
 
 and pr = {
   pr_mem   : memory;
-  pr_fun   : EcPath.xpath;
+  pr_fun   : xfun;
   pr_args  : form;
   pr_event : ss_inv;
 }
@@ -1056,164 +1064,6 @@ let b_hash (bs : bindings) =
     Why3.Hashcons.combine_list b1_hash 0 bs
 
 (*-------------------------------------------------------------------- *)
-let posts_equal (poe1 : exnpost) (poe2 : exnpost) =
-     f_equal poe1.main poe2.main
-  && Mop.equal f_equal poe1.exnmap poe2.exnmap
-
-(*-------------------------------------------------------------------- *)
-let hf_equal hf1 hf2 =
-     f_equal hf1.hf_pr hf2.hf_pr
-  && posts_equal hf1.hf_po hf2.hf_po
-  && EcPath.x_equal hf1.hf_f hf2.hf_f
-  && mem_equal hf1.hf_m hf2.hf_m
-
-let hs_equal hs1 hs2 =
-     f_equal hs1.hs_pr hs2.hs_pr
-  && posts_equal hs1.hs_po hs2.hs_po
-  && s_equal hs1.hs_s hs2.hs_s
-  && me_equal hs1.hs_m hs2.hs_m
-
-let ehf_equal hf1 hf2 =
-     f_equal hf1.ehf_pr  hf2.ehf_pr
-  && f_equal hf1.ehf_po  hf2.ehf_po
-  && EcPath.x_equal hf1.ehf_f hf2.ehf_f
-  && mem_equal hf1.ehf_m hf2.ehf_m
-
-let ehs_equal hs1 hs2 =
-     f_equal hs1.ehs_pr  hs2.ehs_pr
-  && f_equal hs1.ehs_po  hs2.ehs_po
-  && s_equal hs1.ehs_s hs2.ehs_s
-  && me_equal hs1.ehs_m hs2.ehs_m
-
-let bhf_equal bhf1 bhf2 =
-     f_equal bhf1.bhf_pr bhf2.bhf_pr
-  && f_equal bhf1.bhf_po bhf2.bhf_po
-  && EcPath.x_equal bhf1.bhf_f bhf2.bhf_f
-  && bhf1.bhf_cmp = bhf2.bhf_cmp
-  && f_equal bhf1.bhf_bd bhf2.bhf_bd
-  && mem_equal bhf1.bhf_m bhf2.bhf_m
-
-let bhs_equal bhs1 bhs2 =
-     f_equal bhs1.bhs_pr bhs2.bhs_pr
-  && f_equal bhs1.bhs_po bhs2.bhs_po
-  && s_equal bhs1.bhs_s bhs2.bhs_s
-  && me_equal bhs1.bhs_m bhs2.bhs_m
-  && bhs1.bhs_cmp = bhs2.bhs_cmp
-  && f_equal bhs1.bhs_bd bhs2.bhs_bd
-
-let eqf_equal ef1 ef2 =
-     f_equal ef1.ef_pr ef2.ef_pr
-  && f_equal ef1.ef_po ef2.ef_po
-  && EcPath.x_equal ef1.ef_fl ef2.ef_fl
-  && EcPath.x_equal ef1.ef_fr ef2.ef_fr
-  && mem_equal ef1.ef_ml ef2.ef_ml
-  && mem_equal ef1.ef_mr ef2.ef_mr
-
-let eqs_equal es1 es2 =
-     f_equal es1.es_pr es2.es_pr
-  && f_equal es1.es_po es2.es_po
-  && s_equal es1.es_sl es2.es_sl
-  && s_equal es1.es_sr es2.es_sr
-  && me_equal es1.es_ml es2.es_ml
-  && me_equal es1.es_mr es2.es_mr
-
-let egf_equal eg1 eg2 =
-     f_equal eg1.eg_pr eg2.eg_pr
-  && f_equal eg1.eg_po eg2.eg_po
-  && s_equal eg1.eg_sl eg2.eg_sl
-  && EcPath.x_equal eg1.eg_fl eg2.eg_fl
-  && EcPath.x_equal eg1.eg_fr eg2.eg_fr
-  && s_equal eg1.eg_sr eg2.eg_sr
-  && mem_equal eg1.eg_ml eg2.eg_ml
-  && mem_equal eg1.eg_mr eg2.eg_mr
-
-let pr_equal pr1 pr2 =
-     EcIdent.id_equal pr1.pr_mem pr2.pr_mem
-  && EcPath.x_equal   pr1.pr_fun pr2.pr_fun
-  && f_equal          pr1.pr_event.inv pr2.pr_event.inv
-  && f_equal          pr1.pr_args pr2.pr_args
-  && mem_equal        pr1.pr_event.m pr2.pr_event.m
-
-(*-------------------------------------------------------------------- *)
-let posts_hash (poe : exnpost) =
-  let post_hash (p : path option) (f : form) =
-    Why3.Hashcons.combine
-      (Why3.Hashcons.combine_option EcPath.p_hash p)
-      (f_hash f) in
-
-  Mop.fold
-    (fun e f a -> Why3.Hashcons.combine a (post_hash e f))
-    poe.exnmap (f_hash poe.main)
-
-(* -------------------------------------------------------------------- *)
-let hf_hash hf =
-  Why3.Hashcons.combine3
-  (f_hash hf.hf_pr)
-  (posts_hash hf.hf_po)
-  (EcPath.x_hash hf.hf_f)
-  (mem_hash hf.hf_m)
-
-let hs_hash hs =
-  Why3.Hashcons.combine3
-    (f_hash hs.hs_pr)
-    (posts_hash hs.hs_po)
-    (s_hash hs.hs_s)
-    (me_hash hs.hs_m)
-
-let ehf_hash hf =
-  Why3.Hashcons.combine3
-    (f_hash hf.ehf_pr) (f_hash hf.ehf_po)
-    (EcPath.x_hash hf.ehf_f) (mem_hash hf.ehf_m)
-
-let ehs_hash hs =
-  Why3.Hashcons.combine3
-    (f_hash hs.ehs_pr) (f_hash hs.ehs_po)
-    (s_hash hs.ehs_s)
-    (me_hash hs.ehs_m)
-
-let bhf_hash bhf =
-  Why3.Hashcons.combine_list f_hash
-    (Why3.Hashcons.combine2 (hcmp_hash bhf.bhf_cmp) (EcPath.x_hash bhf.bhf_f) (mem_hash bhf.bhf_m))
-    [bhf.bhf_pr;bhf.bhf_po;bhf.bhf_bd]
-
-let bhs_hash bhs =
-  Why3.Hashcons.combine_list f_hash
-    (Why3.Hashcons.combine2
-       (hcmp_hash bhs.bhs_cmp)
-       (s_hash bhs.bhs_s)
-       (me_hash bhs.bhs_m))
-    [bhs.bhs_pr;bhs.bhs_po;bhs.bhs_bd]
-
-let ef_hash ef =
-  Why3.Hashcons.combine_list f_hash
-    (Why3.Hashcons.combine3 (EcPath.x_hash ef.ef_fl) (EcPath.x_hash ef.ef_fr)
-      (mem_hash ef.ef_ml) (mem_hash ef.ef_mr))
-    [ef.ef_pr;ef.ef_po]
-
-let es_hash es =
-  Why3.Hashcons.combine3
-    (f_hash es.es_pr) (f_hash es.es_po)
-    (s_hash es.es_sl)
-    (Why3.Hashcons.combine2
-       (me_hash es.es_mr)
-       (me_hash es.es_ml)
-       (s_hash es.es_sr))
-
-let eg_hash eg =
-  Why3.Hashcons.combine_list f_hash
-    (Why3.Hashcons.combine3
-      (mem_hash eg.eg_ml) (mem_hash eg.eg_mr)
-       (Why3.Hashcons.combine (s_hash eg.eg_sl) (EcPath.x_hash eg.eg_fl))
-       (Why3.Hashcons.combine (s_hash eg.eg_sr) (EcPath.x_hash eg.eg_fr)))
-    [eg.eg_pr; eg.eg_po]
-
-let pr_hash pr =
-  Why3.Hashcons.combine3
-    (EcIdent.id_hash pr.pr_mem)
-    (EcPath.x_hash   pr.pr_fun)
-    (f_hash          pr.pr_args)
-    (Why3.Hashcons.combine (f_hash pr.pr_event.inv) (mem_hash pr.pr_event.m))
-
 (* ----------------------------------------------------------------- *)
 (* tindex polynomial normal form                                     *)
 (*                                                                   *)
@@ -1555,6 +1405,186 @@ let targ_hash (init : int) (ta : targs) =
   let aout = Why3.Hashcons.combine_list tindex_hash aout ta.indices in
   aout
 
+(* -------------------------------------------------------------------- *)
+let xfun ?(idx : tindex list = []) (xp : EcPath.xpath) : xfun =
+  { xf_path = xp; xf_idx = idx; }
+
+(* Same index instantiation, whatever the procedures. *)
+let xf_idx_equal (xf1 : xfun) (xf2 : xfun) : bool =
+     List.compare_lengths xf1.xf_idx xf2.xf_idx = 0
+  && List.all2 tindex_equal xf1.xf_idx xf2.xf_idx
+
+let xf_equal (xf1 : xfun) (xf2 : xfun) : bool =
+  EcPath.x_equal xf1.xf_path xf2.xf_path && xf_idx_equal xf1 xf2
+
+let xf_hash (xf : xfun) : int =
+  Why3.Hashcons.combine_list tindex_hash
+    (EcPath.x_hash xf.xf_path) xf.xf_idx
+
+let xf_fv (fv : int Mid.t) (xf : xfun) : int Mid.t =
+  List.fold_left tindex_fv_acc (EcPath.x_fv fv xf.xf_path) xf.xf_idx
+
+(* -------------------------------------------------------------------- *)
+(* Equality and hashing of the program-logic judgments.  They come after
+   the index helpers: the procedure of a judgment carries indices. *)
+let posts_equal (poe1 : exnpost) (poe2 : exnpost) =
+     f_equal poe1.main poe2.main
+  && Mop.equal f_equal poe1.exnmap poe2.exnmap
+
+(*-------------------------------------------------------------------- *)
+let hf_equal hf1 hf2 =
+     f_equal hf1.hf_pr hf2.hf_pr
+  && posts_equal hf1.hf_po hf2.hf_po
+  && xf_equal hf1.hf_f hf2.hf_f
+  && mem_equal hf1.hf_m hf2.hf_m
+
+let hs_equal hs1 hs2 =
+     f_equal hs1.hs_pr hs2.hs_pr
+  && posts_equal hs1.hs_po hs2.hs_po
+  && s_equal hs1.hs_s hs2.hs_s
+  && me_equal hs1.hs_m hs2.hs_m
+
+let ehf_equal hf1 hf2 =
+     f_equal hf1.ehf_pr  hf2.ehf_pr
+  && f_equal hf1.ehf_po  hf2.ehf_po
+  && xf_equal hf1.ehf_f hf2.ehf_f
+  && mem_equal hf1.ehf_m hf2.ehf_m
+
+let ehs_equal hs1 hs2 =
+     f_equal hs1.ehs_pr  hs2.ehs_pr
+  && f_equal hs1.ehs_po  hs2.ehs_po
+  && s_equal hs1.ehs_s hs2.ehs_s
+  && me_equal hs1.ehs_m hs2.ehs_m
+
+let bhf_equal bhf1 bhf2 =
+     f_equal bhf1.bhf_pr bhf2.bhf_pr
+  && f_equal bhf1.bhf_po bhf2.bhf_po
+  && xf_equal bhf1.bhf_f bhf2.bhf_f
+  && bhf1.bhf_cmp = bhf2.bhf_cmp
+  && f_equal bhf1.bhf_bd bhf2.bhf_bd
+  && mem_equal bhf1.bhf_m bhf2.bhf_m
+
+let bhs_equal bhs1 bhs2 =
+     f_equal bhs1.bhs_pr bhs2.bhs_pr
+  && f_equal bhs1.bhs_po bhs2.bhs_po
+  && s_equal bhs1.bhs_s bhs2.bhs_s
+  && me_equal bhs1.bhs_m bhs2.bhs_m
+  && bhs1.bhs_cmp = bhs2.bhs_cmp
+  && f_equal bhs1.bhs_bd bhs2.bhs_bd
+
+let eqf_equal ef1 ef2 =
+     f_equal ef1.ef_pr ef2.ef_pr
+  && f_equal ef1.ef_po ef2.ef_po
+  && xf_equal ef1.ef_fl ef2.ef_fl
+  && xf_equal ef1.ef_fr ef2.ef_fr
+  && mem_equal ef1.ef_ml ef2.ef_ml
+  && mem_equal ef1.ef_mr ef2.ef_mr
+
+let eqs_equal es1 es2 =
+     f_equal es1.es_pr es2.es_pr
+  && f_equal es1.es_po es2.es_po
+  && s_equal es1.es_sl es2.es_sl
+  && s_equal es1.es_sr es2.es_sr
+  && me_equal es1.es_ml es2.es_ml
+  && me_equal es1.es_mr es2.es_mr
+
+let egf_equal eg1 eg2 =
+     f_equal eg1.eg_pr eg2.eg_pr
+  && f_equal eg1.eg_po eg2.eg_po
+  && s_equal eg1.eg_sl eg2.eg_sl
+  && xf_equal eg1.eg_fl eg2.eg_fl
+  && xf_equal eg1.eg_fr eg2.eg_fr
+  && s_equal eg1.eg_sr eg2.eg_sr
+  && mem_equal eg1.eg_ml eg2.eg_ml
+  && mem_equal eg1.eg_mr eg2.eg_mr
+
+let pr_equal pr1 pr2 =
+     EcIdent.id_equal pr1.pr_mem pr2.pr_mem
+  && xf_equal pr1.pr_fun pr2.pr_fun
+  && f_equal          pr1.pr_event.inv pr2.pr_event.inv
+  && f_equal          pr1.pr_args pr2.pr_args
+  && mem_equal        pr1.pr_event.m pr2.pr_event.m
+
+(*-------------------------------------------------------------------- *)
+let posts_hash (poe : exnpost) =
+  let post_hash (p : path option) (f : form) =
+    Why3.Hashcons.combine
+      (Why3.Hashcons.combine_option EcPath.p_hash p)
+      (f_hash f) in
+
+  Mop.fold
+    (fun e f a -> Why3.Hashcons.combine a (post_hash e f))
+    poe.exnmap (f_hash poe.main)
+
+(* -------------------------------------------------------------------- *)
+let hf_hash hf =
+  Why3.Hashcons.combine3
+  (f_hash hf.hf_pr)
+  (posts_hash hf.hf_po)
+  (xf_hash hf.hf_f)
+  (mem_hash hf.hf_m)
+
+let hs_hash hs =
+  Why3.Hashcons.combine3
+    (f_hash hs.hs_pr)
+    (posts_hash hs.hs_po)
+    (s_hash hs.hs_s)
+    (me_hash hs.hs_m)
+
+let ehf_hash hf =
+  Why3.Hashcons.combine3
+    (f_hash hf.ehf_pr) (f_hash hf.ehf_po)
+    (xf_hash hf.ehf_f) (mem_hash hf.ehf_m)
+
+let ehs_hash hs =
+  Why3.Hashcons.combine3
+    (f_hash hs.ehs_pr) (f_hash hs.ehs_po)
+    (s_hash hs.ehs_s)
+    (me_hash hs.ehs_m)
+
+let bhf_hash bhf =
+  Why3.Hashcons.combine_list f_hash
+    (Why3.Hashcons.combine2 (hcmp_hash bhf.bhf_cmp) (xf_hash bhf.bhf_f) (mem_hash bhf.bhf_m))
+    [bhf.bhf_pr;bhf.bhf_po;bhf.bhf_bd]
+
+let bhs_hash bhs =
+  Why3.Hashcons.combine_list f_hash
+    (Why3.Hashcons.combine2
+       (hcmp_hash bhs.bhs_cmp)
+       (s_hash bhs.bhs_s)
+       (me_hash bhs.bhs_m))
+    [bhs.bhs_pr;bhs.bhs_po;bhs.bhs_bd]
+
+let ef_hash ef =
+  Why3.Hashcons.combine_list f_hash
+    (Why3.Hashcons.combine3 (xf_hash ef.ef_fl) (xf_hash ef.ef_fr)
+      (mem_hash ef.ef_ml) (mem_hash ef.ef_mr))
+    [ef.ef_pr;ef.ef_po]
+
+let es_hash es =
+  Why3.Hashcons.combine3
+    (f_hash es.es_pr) (f_hash es.es_po)
+    (s_hash es.es_sl)
+    (Why3.Hashcons.combine2
+       (me_hash es.es_mr)
+       (me_hash es.es_ml)
+       (s_hash es.es_sr))
+
+let eg_hash eg =
+  Why3.Hashcons.combine_list f_hash
+    (Why3.Hashcons.combine3
+      (mem_hash eg.eg_ml) (mem_hash eg.eg_mr)
+       (Why3.Hashcons.combine (s_hash eg.eg_sl) (xf_hash eg.eg_fl))
+       (Why3.Hashcons.combine (s_hash eg.eg_sr) (xf_hash eg.eg_fr)))
+    [eg.eg_pr; eg.eg_po]
+
+let pr_hash pr =
+  Why3.Hashcons.combine3
+    (EcIdent.id_hash pr.pr_mem)
+    (xf_hash pr.pr_fun)
+    (f_hash          pr.pr_args)
+    (Why3.Hashcons.combine (f_hash pr.pr_event.inv) (mem_hash pr.pr_event.m))
+
 module Hsty = Why3.Hashcons.Make (struct
   type t = ty
 
@@ -1872,7 +1902,7 @@ module Hsform = Why3.Hashcons.Make (struct
 
     | FhoareF hf ->
       let fv = fv_union (f_fv hf.hf_pr) (posts_fv hf.hf_po) in
-      EcPath.x_fv (Mid.remove hf.hf_m fv) hf.hf_f
+      xf_fv (Mid.remove hf.hf_m fv) hf.hf_f
 
     | FhoareS hs ->
       let fv = fv_union (f_fv hs.hs_pr) (posts_fv hs.hs_po) in
@@ -1880,7 +1910,7 @@ module Hsform = Why3.Hashcons.Make (struct
 
     | FeHoareF hf ->
       let fv = fv_union (f_fv hf.ehf_pr) (f_fv hf.ehf_po) in
-      EcPath.x_fv (Mid.remove hf.ehf_m fv) hf.ehf_f
+      xf_fv (Mid.remove hf.ehf_m fv) hf.ehf_f
 
     | FeHoareS hs ->
       let fv = fv_union (f_fv hs.ehs_pr) (f_fv hs.ehs_po) in
@@ -1890,7 +1920,7 @@ module Hsform = Why3.Hashcons.Make (struct
       let fv =
         fv_union (f_fv bhf.bhf_pr)
           (fv_union (f_fv bhf.bhf_po) (f_fv bhf.bhf_bd)) in
-      EcPath.x_fv (Mid.remove bhf.bhf_m fv) bhf.bhf_f
+      xf_fv (Mid.remove bhf.bhf_m fv) bhf.bhf_f
 
     | FbdHoareS bhs ->
       let fv =
@@ -1901,7 +1931,7 @@ module Hsform = Why3.Hashcons.Make (struct
     | FequivF ef ->
         let fv = fv_union (f_fv ef.ef_pr) (f_fv ef.ef_po) in
         let fv = fv_diff fv (fv_mlr ef.ef_ml ef.ef_mr) in
-        EcPath.x_fv (EcPath.x_fv fv ef.ef_fl) ef.ef_fr
+        xf_fv (xf_fv fv ef.ef_fl) ef.ef_fr
 
     | FequivS es ->
         let fv = fv_union (f_fv es.es_pr) (f_fv es.es_po) in
@@ -1913,13 +1943,13 @@ module Hsform = Why3.Hashcons.Make (struct
     | FeagerF eg ->
         let fv = fv_union (f_fv eg.eg_pr) (f_fv eg.eg_po) in
         let fv = fv_diff fv (fv_mlr eg.eg_ml eg.eg_mr) in
-        let fv = EcPath.x_fv (EcPath.x_fv fv eg.eg_fl) eg.eg_fr in
+        let fv = xf_fv (xf_fv fv eg.eg_fl) eg.eg_fr in
         fv_union fv
           (fv_union (s_fv eg.eg_sl) (s_fv eg.eg_sr))
 
     | Fpr pr ->
         let fve = Mid.remove pr.pr_event.m (f_fv pr.pr_event.inv) in
-        let fv  = EcPath.x_fv fve pr.pr_fun in
+        let fv  = xf_fv fve pr.pr_fun in
         fv_union (f_fv pr.pr_args) (fv_add pr.pr_mem fv)
 
   let tag n f =
@@ -1950,7 +1980,7 @@ module Hinstr = Why3.Hashcons.Make (struct
 
     | Scall (lv1, f1, es1), Scall (lv2, f2, es2) ->
            (EcUtils.opt_equal lv_equal lv1 lv2)
-        && (EcPath.x_equal f1 f2)
+        && (xf_equal f1 f2)
         && (List.all2 e_equal es1 es2)
 
     | Sif (c1, s1, r1), Sif (c2, s2, r2) ->
@@ -1991,7 +2021,7 @@ module Hinstr = Why3.Hashcons.Make (struct
     | Scall (lv, f, tys) ->
         Why3.Hashcons.combine_list e_hash
           (Why3.Hashcons.combine
-             (omap_dfl lv_hash 0 lv) (EcPath.x_hash f))
+             (omap_dfl lv_hash 0 lv) (xf_hash f))
           tys
 
     | Sif (c, s1, s2) ->
@@ -2020,7 +2050,7 @@ module Hinstr = Why3.Hashcons.Make (struct
         EcIdent.fv_union (lv_fv lv) (e_fv e)
 
     | Scall (olv, f, args) ->
-        let ffv = EcPath.x_fv Mid.empty f in
+        let ffv = xf_fv Mid.empty f in
         let ofv = olv |> omap lv_fv |> odfl Mid.empty in
         List.fold_left
           (fun s a -> EcIdent.fv_union s (e_fv a))

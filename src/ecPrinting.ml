@@ -885,6 +885,17 @@ let pp_tindex (ppe : PPEnv.t) fmt (ti : tindex) =
   pp_tindex_sum ppe fmt ti
 
 (* -------------------------------------------------------------------- *)
+(* A procedure with its index instantiation: [M.f] or [M.f[:n, m]]. *)
+let pp_xfun (ppe : PPEnv.t) fmt (xf : xfun) =
+  match xf.xf_idx with
+  | [] ->
+      pp_funname ppe fmt xf.xf_path
+  | idx ->
+      Format.fprintf fmt "%a[:%a]"
+        (pp_funname ppe) xf.xf_path
+        (pp_list ",@ " (pp_tindex ppe)) idx
+
+(* -------------------------------------------------------------------- *)
 let rec pp_type_r
   (ppe   : PPEnv.t)
   (outer : opprec * iassoc)
@@ -1745,13 +1756,13 @@ and pp_instr_for_form (ppe : PPEnv.t) fmt i =
 
   | Scall (None, xp, args) ->
       Format.fprintf fmt "%a(@[<hov 0>%a@]);"
-        (pp_funname ppe) xp
+        (pp_xfun ppe) xp
         (pp_list ",@ " (pp_expr ppe)) args
 
   | Scall (Some lv, xp, args) ->
     Format.fprintf fmt "%a <@@@;<1 2>@[%a(@[<hov 0>%a@]);@]"
         (pp_lvalue ppe) lv
-        (pp_funname ppe) xp
+        (pp_xfun ppe) xp
         (pp_list ",@ " (pp_expr ppe)) args
 
   | Sraise e ->
@@ -1935,7 +1946,7 @@ and try_pp_lossless
         | true  ->
             let prio = (e_uni_prio_lsless, `Prefix) in
             let pp fmt () =
-              Format.fprintf fmt "islossless %a" (pp_funname ppe) hbd.bhf_f
+              Format.fprintf fmt "islossless %a" (pp_xfun ppe) hbd.bhf_f
             in
               maybe_paren outer prio pp fmt (); true
 
@@ -2175,7 +2186,7 @@ and pp_form_core_r
       let pm = debug_mode || hf.hf_m.id_symb <> "&hr" in
       let { main = post; exnmap = poe } = (hf_po hf).hsi_inv in
       Format.fprintf fmt "hoare[@[<hov 2>@ %a %a:@ @[%a ==>@ %a@ %a@]@]]"
-        (pp_funname ppe) hf.hf_f
+        (pp_xfun ppe) hf.hf_f
         (pp_pl_mem_binding pm ppe) hf.hf_m
         (pp_form ppepr) (hf_pr hf).inv
         (pp_form ppepo) (post)
@@ -2199,7 +2210,7 @@ and pp_form_core_r
       let pm =  debug_mode || hf.ehf_m.id_symb <> "&hr" in
       Format.fprintf fmt
         "ehoare[@[<hov 2>@ %a %a:@ @[%a ==>@ %a@]@]]"
-        (pp_funname ppe) hf.ehf_f
+        (pp_xfun ppe) hf.ehf_f
         (pp_pl_mem_binding pm ppe) hf.ehf_m
         (pp_form ppepr) (ehf_pr hf).inv
         (pp_form ppepo) (ehf_po hf).inv
@@ -2221,9 +2232,9 @@ and pp_form_core_r
       let pml = eqv.ef_ml.id_symb <> "&1" || debug_mode in
       let pmr = eqv.ef_mr.id_symb <> "&2" || debug_mode in
       Format.fprintf fmt "equiv[@[<hov 2>@ %a %a ~@ %a %a:@ @[%a ==>@ %a@]@]]"
-        (pp_funname ppe) eqv.ef_fl
+        (pp_xfun ppe) eqv.ef_fl
         (pp_pl_mem_binding pml ppe) eqv.ef_ml
-        (pp_funname ppe) eqv.ef_fr
+        (pp_xfun ppe) eqv.ef_fr
         (pp_pl_mem_binding pmr ppe) eqv.ef_mr
         (pp_form ppepr) (ef_pr eqv).inv
         (pp_form ppepo) (ef_po eqv).inv
@@ -2251,9 +2262,9 @@ and pp_form_core_r
       let pmr = eg.eg_mr.id_symb <> "&2" || debug_mode in
       Format.fprintf fmt "eager[@[<hov 2>@ %a,@ %a %a~@ %a,@ %a %a:@ @[%a ==>@ %a@]@]]"
         (pp_stmt_for_form ppe) eg.eg_sl
-        (pp_funname ppe) eg.eg_fl
+        (pp_xfun ppe) eg.eg_fl
         (pp_pl_mem_binding pml ppe) eg.eg_ml
-        (pp_funname ppe) eg.eg_fr
+        (pp_xfun ppe) eg.eg_fr
         (pp_stmt_for_form ppe) eg.eg_sr
         (pp_pl_mem_binding pmr ppe) eg.eg_mr
         (pp_form ppepr) (eg_pr eg).inv
@@ -2265,7 +2276,7 @@ and pp_form_core_r
       let ppepo = PPEnv.create_and_push_mem ppe ~active:true mepo in
       let pm = debug_mode || hf.bhf_m.id_symb <> "&hr" in
       Format.fprintf fmt "phoare[@[<hov 2>@ %a %a:@ @[%a ==>@ %a@]@]] %s %a"
-        (pp_funname ppe) hf.bhf_f
+        (pp_xfun ppe) hf.bhf_f
         (pp_pl_mem_binding pm ppe) hf.bhf_m
         (pp_form ppepr) (bhf_pr hf).inv
         (pp_form ppepo) (bhf_po hf).inv
@@ -2288,7 +2299,7 @@ and pp_form_core_r
       let ppep = PPEnv.create_and_push_mem ppe ~active:true me in
       let pm = debug_mode || pr.pr_event.m.id_symb <> "&hr" in
       Format.fprintf fmt "Pr[@[%a@[%t@] %a@@ %a :@ %a@]]"
-        (pp_funname ppe) pr.pr_fun
+        (pp_xfun ppe) pr.pr_fun
         (match pr.pr_args.f_node with
          | Ftuple _ ->
              (fun fmt -> pp_form ppe fmt pr.pr_args)
@@ -2985,7 +2996,7 @@ let pp_axiom ?(long=false) (ppe : PPEnv.t) fmt (x, ax) =
 type ppnode1 = [
   | `Asgn     of (EcModules.lvalue * EcTypes.expr)
   | `Raise    of EcTypes.expr
-  | `Call     of (EcModules.lvalue option * P.xpath * EcTypes.expr list)
+  | `Call     of (EcModules.lvalue option * xfun * EcTypes.expr list)
   | `Rnd      of (EcModules.lvalue * EcTypes.expr)
   | `Abstract of EcIdent.t
   | `If       of (EcTypes.expr * bool)
@@ -3114,13 +3125,13 @@ let pp_i_call (ppe : PPEnv.t) fmt (lv, xp, args) =
   match lv with
   | None ->
       Format.fprintf fmt "%a(%a)"
-        (pp_funname ppe) xp
+        (pp_xfun ppe) xp
         (pp_list ",@ " (pp_expr ppe)) args
 
   | Some lv ->
       Format.fprintf fmt "@[<hov 2>%a <@@@ @[<hov 2>%a(%a)@]@]"
         (pp_lvalue ppe) lv
-        (pp_funname ppe) xp
+        (pp_xfun ppe) xp
         (pp_list ",@ " (pp_expr ppe)) args
 
 let pp_i_rnd (ppe : PPEnv.t) fmt (lv, e) =
@@ -3372,7 +3383,7 @@ let pp_hoareF (ppe : PPEnv.t) ?prpo fmt hf =
 
   Format.fprintf fmt "%a@\n%!" (pp_pre ppepr ?prpo) (hf_pr hf).inv;
   let pm = debug_mode || hf.hf_m.id_symb <> "&hr" in
-  Format.fprintf fmt "    %a %a@\n%!" (pp_funname ppe) hf.hf_f (pp_pl_mem_binding pm ppe) hf.hf_m;
+  Format.fprintf fmt "    %a %a@\n%!" (pp_xfun ppe) hf.hf_f (pp_pl_mem_binding pm ppe) hf.hf_m;
   Format.fprintf fmt "@\n%a" (pp_post ppepo ?prpo) post;
   Format.fprintf fmt "@\n%a%!" (pp_poe ppepo ?prpo) poe
 
@@ -3404,7 +3415,7 @@ let pp_eHoareF (ppe : PPEnv.t) ?prpo fmt hf =
 
   Format.fprintf fmt "%a@\n%!" (pp_pre ppepr ?prpo) (ehf_pr hf).inv;
   let pm = debug_mode || hf.ehf_m.id_symb <> "&hr" in
-  Format.fprintf fmt "    %a %a@\n%!" (pp_funname ppe) hf.ehf_f (pp_pl_mem_binding pm ppe) hf.ehf_m;
+  Format.fprintf fmt "    %a %a@\n%!" (pp_xfun ppe) hf.ehf_f (pp_pl_mem_binding pm ppe) hf.ehf_m;
   Format.fprintf fmt "@\n%a%!" (pp_post ppepo ?prpo) (ehf_po hf).inv
 
 (* -------------------------------------------------------------------- *)
@@ -3440,7 +3451,7 @@ let pp_bdhoareF (ppe : PPEnv.t) ?prpo fmt hf =
 
   Format.fprintf fmt "%a@\n%!" (pp_pre ppepr ?prpo) (bhf_pr hf).inv;
   let pm = debug_mode || hf.bhf_m.id_symb <> "&hr" in
-  Format.fprintf fmt "    %a %a@\n%!" (pp_funname ppe) hf.bhf_f (pp_pl_mem_binding pm ppe) hf.bhf_m;
+  Format.fprintf fmt "    %a %a@\n%!" (pp_xfun ppe) hf.bhf_f (pp_pl_mem_binding pm ppe) hf.bhf_m;
   Format.fprintf fmt "    %s @[<hov 2>%a@]@\n%!" scmp (pp_form ppepr) (bhf_bd hf).inv;
   Format.fprintf fmt "@\n%a%!" (pp_post ppepo ?prpo) (bhf_po hf).inv
 
@@ -3472,9 +3483,9 @@ let pp_equivF (ppe : PPEnv.t) ?prpo fmt ef =
   let pml = debug_mode || ef.ef_ml.id_symb <> "&1" in
   let pmr = debug_mode || ef.ef_mr.id_symb <> "&2" in
   Format.fprintf fmt "    %a %a~ %a %a@\n%!"
-    (pp_funname ppe) ef.ef_fl
+    (pp_xfun ppe) ef.ef_fl
     (pp_pl_mem_binding pml ppe) ef.ef_ml
-    (pp_funname ppe) ef.ef_fr
+    (pp_xfun ppe) ef.ef_fr
     (pp_pl_mem_binding pmr ppe) ef.ef_mr;
   Format.fprintf fmt "@\n%a%!" (pp_post ppepo ?prpo) (ef_po ef).inv
 
@@ -3798,13 +3809,13 @@ let rec pp_instr_r (ppe : PPEnv.t) fmt i =
 
   | Scall (None, xp, args) ->
     Format.fprintf fmt "%a(@[%a@]);"
-      (pp_funname ppe) xp
+      (pp_xfun ppe) xp
       (pp_list ",@ " (pp_expr ppe)) args
 
   | Scall (Some lv, xp, args) ->
     Format.fprintf fmt "@[<hov 2>%a <@@@ %a(@[%a@])@];"
       (pp_lvalue ppe) lv
-      (pp_funname ppe) xp
+      (pp_xfun ppe) xp
       (pp_list ",@ " (pp_expr ppe)) args
 
   | Sraise e ->

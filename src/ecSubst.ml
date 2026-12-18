@@ -264,6 +264,11 @@ let rec subst_tindex (s : subst) (ti : tindex) : tindex =
       if l == l' && r == r' then ti else TIMul (l', r')
 
 (* -------------------------------------------------------------------- *)
+let subst_xfun (s : subst) (xf : xfun) : xfun =
+  { xf_path = subst_xpath s xf.xf_path;
+    xf_idx  = List.map (subst_tindex s) xf.xf_idx; }
+
+(* -------------------------------------------------------------------- *)
 let rec subst_ty (s : subst) (ty : ty) =
   match ty.ty_node with
   | Tglob mp ->
@@ -577,7 +582,7 @@ and subst_instr (s : subst) (i : instr) : instr =
 
   | Scall (lv, p, args) ->
      let lv = omap (subst_lv s) lv in
-     let p = subst_xpath s p in
+     let p = subst_xfun s p in
      let args = List.map (subst_expr s) args in
      i_call (lv, p, args)
 
@@ -629,6 +634,7 @@ let subst_funsig (s : subst) (funsig : funsig) =
   let fs_anm = List.map (subst_ovariable s) funsig.fs_anames in
 
   { fs_name   = funsig.fs_name;
+    fs_iparams= funsig.fs_iparams;
     fs_arg    = fs_arg;
     fs_anames = fs_anm;
     fs_ret    = fs_ret; }
@@ -705,7 +711,7 @@ let rec subst_form (s : subst) (f : form) =
       f_op_r p ta ty
 
   | FhoareF hf ->
-     let hf_f  = subst_xpath s hf.hf_f in
+     let hf_f  = subst_xfun s hf.hf_f in
      let s = add_memory s hf.hf_m hf.hf_m in
      let hf_pr = map_ss_inv1 (subst_form s) (hf_pr hf) in
      let hf_po = subst_hs_inv s (hf_po hf) in
@@ -719,7 +725,7 @@ let rec subst_form (s : subst) (f : form) =
      f_hoareS mt hs_pr hs_s hs_po
 
   | FbdHoareF bhf ->
-     let bhf_f  = subst_xpath s bhf.bhf_f in
+     let bhf_f  = subst_xfun s bhf.bhf_f in
      let s = add_memory s bhf.bhf_m bhf.bhf_m in
      let bhf_pr = map_ss_inv1 (subst_form s) (bhf_pr bhf) in
      let bhf_po = map_ss_inv1 (subst_form s) (bhf_po bhf) in
@@ -735,7 +741,7 @@ let rec subst_form (s : subst) (f : form) =
      f_bdHoareS mt bhs_pr bhs_s bhs_po bhs.bhs_cmp bhs_bd
 
    | FeHoareF ehf ->
-     let ehf_f  = subst_xpath s ehf.ehf_f in
+     let ehf_f  = subst_xfun s ehf.ehf_f in
      let s = add_memory s ehf.ehf_m ehf.ehf_m in
      let ehf_pr = map_ss_inv1 (subst_form s) (ehf_pr ehf) in
      let ehf_po = map_ss_inv1 (subst_form s) (ehf_po ehf) in
@@ -749,8 +755,8 @@ let rec subst_form (s : subst) (f : form) =
      f_eHoareS mt ehs_pr ehs_s ehs_po
 
   | FequivF ef ->
-     let ef_fl = subst_xpath s ef.ef_fl in
-     let ef_fr = subst_xpath s ef.ef_fr in
+     let ef_fl = subst_xfun s ef.ef_fl in
+     let ef_fr = subst_xfun s ef.ef_fr in
      let s = add_memory s ef.ef_ml ef.ef_ml in
      let s = add_memory s ef.ef_mr ef.ef_mr in
      let ef_pr = map_ts_inv1 (subst_form s) (ef_pr ef) in
@@ -769,8 +775,8 @@ let rec subst_form (s : subst) (f : form) =
   | FeagerF eg ->
      let eg_sl = subst_stmt s eg.eg_sl in
      let eg_sr = subst_stmt s eg.eg_sr in
-     let eg_fl = subst_xpath s eg.eg_fl in
-     let eg_fr = subst_xpath s eg.eg_fr in
+     let eg_fl = subst_xfun s eg.eg_fl in
+     let eg_fr = subst_xfun s eg.eg_fr in
      let s = add_memory s eg.eg_ml eg.eg_ml in
      let s = add_memory s eg.eg_mr eg.eg_mr in
      let eg_pr = map_ts_inv1 (subst_form s) (eg_pr eg) in
@@ -779,7 +785,7 @@ let rec subst_form (s : subst) (f : form) =
 
   | Fpr { pr_mem; pr_fun; pr_args; pr_event } ->
      let pr_mem = subst_mem s pr_mem in
-     let pr_fun = subst_xpath s pr_fun in
+     let pr_fun = subst_xfun s pr_fun in
      let pr_args = subst_form s pr_args in
      let s = add_memory s pr_event.m pr_event.m in
      let pr_event = map_ss_inv1 (subst_form s) pr_event in
