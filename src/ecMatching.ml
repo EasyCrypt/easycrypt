@@ -1151,6 +1151,32 @@ let f_match_core ?(conv_ri = EcReduction.full_compat) opts hyps (ue, ev) f1 f2 =
             [(ef_pr hf1).inv; (ef_po hf1).inv] [(ef_pr hf2).inv; (ef_po hf2).inv]
       end
 
+      | FeagerF eg1, FeagerF eg2 -> begin
+          if not (xf_match env ue eg1.eg_fl eg2.eg_fl) then
+            failure ();
+          if not (xf_match env ue eg1.eg_fr eg2.eg_fr) then
+            failure ();
+          let subst =
+            if id_equal eg1.eg_ml eg2.eg_ml then
+              subst
+            else
+              Fsubst.f_bind_mem subst eg1.eg_ml eg2.eg_ml in
+          assert (not (Mid.mem eg1.eg_ml mxs) && not (Mid.mem eg2.eg_ml mxs));
+          let mxs = Mid.add eg1.eg_ml eg2.eg_ml mxs in
+          let subst =
+            if id_equal eg1.eg_mr eg2.eg_mr then
+              subst
+            else
+              Fsubst.f_bind_mem subst eg1.eg_mr eg2.eg_mr in
+          assert (not (Mid.mem eg1.eg_mr mxs) && not (Mid.mem eg2.eg_mr mxs));
+          let mxs = Mid.add eg1.eg_mr eg2.eg_mr mxs in
+          List.iter2
+            (doit env (subst, mxs))
+            [(eg_pr eg1).inv; (eg_po eg1).inv] [(eg_pr eg2).inv; (eg_po eg2).inv];
+          doit_stmt env (subst, mxs) eg1.eg_sl eg2.eg_sl;
+          doit_stmt env (subst, mxs) eg1.eg_sr eg2.eg_sr
+      end
+
       | Fpr pr1, Fpr pr2 -> begin
           if not (xf_match env ue pr1.pr_fun pr2.pr_fun) then
             failure ();
@@ -1234,6 +1260,72 @@ let f_match_core ?(conv_ri = EcReduction.full_compat) opts hyps (ue, ev) f1 f2 =
     if List.length fs1 <> List.length fs2 then
       raise MatchFailure;
     List.iter2 (doit env ilc) fs1 fs2
+
+  (* Statements without local program variables (the swapping statements
+     of [eager]). They are matched instruction by instruction, so that
+     the expressions instantiate the variables of the pattern (e.g. an
+     index variable used as an integer) and the calls the indices of the
+     procedures; the expressions are read as formulas in a fresh memory,
+     which the variables of the pattern cannot capture. As matching works
+     up to conversion, the instantiated statements are then compared as
+     conversion compares them. *)
+  and doit_stmt env (subst, mxs) s1 s2 =
+    let m   = EcIdent.create "&swap" in
+    let mxs = Mid.add m m mxs in
+
+    let doit_e e1 e2 =
+      doit env (subst, mxs) (form_of_expr ~m e1) (form_of_expr ~m e2) in
+
+    let doit_lv lv1 lv2 =
+      if not (EcReduction.EqTest.for_lv env lv1 lv2) then
+        raise MatchFailure in
+
+    let rec doit_s s1 s2 =
+      if List.compare_lengths s1.s_node s2.s_node <> 0 then
+        raise MatchFailure;
+      List.iter2 doit_i s1.s_node s2.s_node
+
+    and doit_i i1 i2 =
+      match i1.i_node, i2.i_node with
+      | Sasgn (lv1, e1), Sasgn (lv2, e2)
+      | Srnd  (lv1, e1), Srnd  (lv2, e2) ->
+          doit_lv lv1 lv2; doit_e e1 e2
+
+      | Scall (lv1, f1, args1), Scall (lv2, f2, args2) ->
+          begin match lv1, lv2 with
+          | None, None -> ()
+          | Some lv1, Some lv2 -> doit_lv lv1 lv2
+          | _, _ -> raise MatchFailure
+          end;
+          if not (xf_match env ue f1 f2) then
+            raise MatchFailure;
+          if List.compare_lengths args1 args2 <> 0 then
+            raise MatchFailure;
+          List.iter2 doit_e args1 args2
+
+      | Sif (e1, st1, sf1), Sif (e2, st2, sf2) ->
+          doit_e e1 e2; doit_s st1 st2; doit_s sf1 sf2
+
+      | Swhile (e1, s1), Swhile (e2, s2) ->
+          doit_e e1 e2; doit_s s1 s2
+
+      | Sraise e1, Sraise e2 ->
+          doit_e e1 e2
+
+      (* left to the final comparison *)
+      | Smatch _, Smatch _ | Sabstract _, Sabstract _ -> ()
+
+      | _, _ -> raise MatchFailure
+    in
+
+    doit_s s1 s2;
+
+    let norm (s : stmt) =
+      let s = Fsubst.s_subst subst s in
+      Fsubst.s_subst (MEV.assubst ue !ev env) s in
+
+    if not (EcReduction.EqTest.for_stmt env (norm s1) (norm s2)) then
+      raise MatchFailure
 
   and doit_reduce env cb ty op tys args =
     let reduced =
