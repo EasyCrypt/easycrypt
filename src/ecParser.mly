@@ -3652,7 +3652,7 @@ eqobs_in_pos:
 | i1=codegap1_after i2=codegap1_after { (i1, i2) }
 
 eqobs_in_eqglob1:
-| LPAREN mp1= uoption(loc(fident)) TILD mp2= uoption(loc(fident)) COLON
+| LPAREN mp1= uoption(fxident) TILD mp2= uoption(fxident) COLON
   geq=form RPAREN
   {((mp1, mp2),geq) }
 

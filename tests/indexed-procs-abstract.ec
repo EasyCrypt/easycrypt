@@ -259,21 +259,18 @@ proc true.
 abort.
 
 (* -------------------------------------------------------------------- *)
-(* Other rules do not handle procedures with index parameters. *)
-
-(* sim: the abstract procedure needs a specification *)
+(* sim: the oracles are analysed at fresh indices (see
+   indexed-procs-sim.ec) *)
 lemma A_sim {n} (A <: AT {-O}) :
   equiv [A(O).a[:n] ~ A(O).a[:n] : ={t, glob A, O.c} ==> ={res, O.c}].
-proof.
-expect fail "sim: procedures with index parameters are not supported"
-sim.
-abort.
+proof. sim. qed.
 
 lemma B_sim (A <: AT {-O}) :
   equiv [A(O).b ~ A(O).b : ={glob A, O.c} ==> ={res, O.c}].
-proof.
-fail sim.
-abort.
+proof. sim. qed.
+
+(* -------------------------------------------------------------------- *)
+(* Other rules do not handle procedures with index parameters. *)
 
 (* eager *)
 lemma A_eager {n} (A <: AT {-O}) :

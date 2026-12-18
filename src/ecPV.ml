@@ -1009,7 +1009,9 @@ module Mpv2 = struct
       List.fold_left2 do1 local ids1 ids2
     with _ -> raise EqObsInError
 
-  let needed_eq env f =
+  (* [rigid x]: [x] is a free local (an index variable) that has the
+     same value on both sides. *)
+  let needed_eq ?(rigid = fun _ -> false) env f =
     let ml, mr = f.ml, f.mr in
 
     let rec add_eq local eqs f1 f2 =
@@ -1032,6 +1034,7 @@ module Mpv2 = struct
       | Fint i1, Fint i2 when EcBigInt.equal i1 i2 -> eqs
       | Flocal id1, Flocal id2 when
           opt_equal EcIdent.id_equal (Some id1) (Mid.find_opt id2 local) -> eqs
+      | Flocal id1, Flocal id2 when EcIdent.id_equal id1 id2 && rigid id1 -> eqs
       | Fpvar(pv1,m1), Fpvar(pv2,m2)
           when EcIdent.id_equal ml m1 && EcIdent.id_equal mr m2 ->
           add env f1.f_ty pv1 pv2 eqs
@@ -1161,10 +1164,19 @@ module Mpv2 = struct
       when EcReduction.EqTest.for_type env ty1 ty2
         && EcReduction.EqTest.for_type env b1.e_ty b2.e_ty ->
       List.fold_left2 (add_eqs_loc env local) eqs (b1::es1) (b2::es2)
-    | _, _ when EcReduction.EqTest.for_expr env e1 e2 -> 
+    | _, _ when EcReduction.EqTest.for_expr env e1 e2 ->
       let fv1 = e_read env e1 in
       let fv2 = e_read env e2 in
-      union eqs (eq_refl (PV.inter fv1 fv2))
+      let fv  = PV.inter fv1 fv2 in
+      (* A variable may have different types on the two sides (e.g. a
+         local of two instances of a procedure with index parameters):
+         no equality between them must be generated. *)
+      Mnpv.iter (fun pv ty ->
+          match Mnpv.find_opt pv fv1.PV.s_pv with
+          | Some ty' when EcReduction.EqTest.for_type env ty ty' -> ()
+          | _ -> raise EqObsInError)
+        fv.PV.s_pv;
+      union eqs (eq_refl fv)
     | _, _ -> raise EqObsInError
 
   let add_eqs env e1 e2 eqs =  add_eqs_loc env Mid.empty eqs e1 e2
