@@ -492,3 +492,34 @@ lemma qL {n}: q[:n, 4] => n = 4." by print qL.
 
 lemma dL5 : d[:5, 3] = 8.
 proof. by rewrite (dL[:5]). qed.
+
+(* -------------------------------------------------------------------- *)
+(* The declared indices can be used in a proof even when the statement
+   does not mention them: here through the body of [L.f]. *)
+section.
+declare index {n}.
+
+module L = {
+  proc f () : int = {
+    var i;
+
+    i <- 0;
+    while (i < n) { i <- i + 1; }
+    return i;
+  }
+}.
+
+lemma L_ll : islossless L.f.
+proof. by proc; while true (n - i); auto => /#. qed.
+
+lemma triv : 0 <= 0.
+proof. have h : 0 <= n by smt(ge0_index). smt(). qed.
+end section.
+
+expect "* In [lemmas or axioms]:
+
+lemma L_ll {n}: islossless L.f[:n]." by print L_ll.
+
+expect "* In [lemmas or axioms]:
+
+lemma triv: 0 <= 0." by print triv.
