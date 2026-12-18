@@ -109,8 +109,11 @@ let sim_all_ids sim =
    called at the same indices. *)
 let oracle_ids sim (o_l : xpath) (o_r : xpath) =
   let env = sim.sim_env in
-  let ipl = (Fun.by_xpath o_l env).f_sig.fs_iparams in
-  let ipr = (Fun.by_xpath o_r env).f_sig.fs_iparams in
+  let iparams o =
+    try (Fun.by_xpath o env).f_sig.fs_iparams
+    with LookupFailure _ -> raise EqObsInError in
+  let ipl = iparams o_l in
+  let ipr = iparams o_r in
   if List.compare_lengths ipl ipr <> 0 then raise EqObsInError;
   if List.is_empty ipl then [] else
   let test (o_l', o_r', _) = EcPath.x_equal o_l o_l' && EcPath.x_equal o_r o_r' in
@@ -134,6 +137,20 @@ let match_proc env (sp : sim_proc) (xf : xfun) =
    instances. *)
 let default_spec sim (fl : xfun) (fr : xfun) eqo =
   let env = sim.sim_env in
+  (* The specification relates the arguments and the results of the
+     instances ([={arg}], [={res}]): their types must be equal.  They may
+     not be when a specification without index matches two different
+     instances ([M.k[:3] ~ M.k[:5]] with [M.k : int array<:n>]): the call
+     is then left in place. *)
+  begin
+    let sig_of xf =
+      try (Fun.by_xfun xf env).f_sig
+      with LookupFailure _ -> raise EqObsInError in
+    let sigl = sig_of fl and sigr = sig_of fr in
+    if not (   EcReduction.EqTest.for_type env sigl.fs_arg sigr.fs_arg
+            && EcReduction.EqTest.for_type env sigl.fs_ret sigr.fs_ret) then
+      raise EqObsInError
+  end;
   let check_eq eqo' = Mpv2.subset eqo eqo' in
   let test1 (ofl', ofr', eqo') =
     match ofl', ofr' with
@@ -411,11 +428,13 @@ and f_eqobs_in (fl : xfun) (fr : xfun) sim eqO =
              result holds for all indices.  It does not depend on these
              variables: it only mentions global variables, whose types
              cannot mention an index. *)
+          let oil = OI.allowed oil and oir = OI.allowed oir in
+          if List.compare_lengths oil oir <> 0 then raise EqObsInError;
           let oracles =
             List.map2 (fun o_l o_r ->
                 let idx = List.map (fun x -> TIVar x) (oracle_ids sim o_l o_r) in
                 (EcAst.xfun ~idx o_l, EcAst.xfun ~idx o_r))
-              (OI.allowed oil) (OI.allowed oir) in
+              oil oir in
           let eqo = Mpv2.remove_glob top outf in
           let rec aux eqo =
             let sim, eqi =
@@ -577,12 +596,17 @@ let process_hint ml mr (pe : proofenv) (hyps : LDecl.hyps) (feqs, inv : _ * _) =
   geqs, ginv
 
 (* -------------------------------------------------------------------- *)
-(* The index variables of the goal: they have the same value on both
-   sides. *)
-let is_idxvar hyps x =
-  List.exists (EcIdent.id_equal x)
-    (  (LDecl.tohyps hyps).h_tvar.idxvars
-     @ declared_indices (LDecl.toenv hyps))
+(* The index variables and the local variables of the goal: they have
+   the same value on both sides ([res{1} + k = res{2} + k]). *)
+let is_rigid hyps x =
+     List.exists (EcIdent.id_equal x)
+       (  (LDecl.tohyps hyps).h_tvar.idxvars
+        @ declared_indices (LDecl.toenv hyps))
+  || (try
+        match LDecl.by_id x hyps with
+        | EcBaseLogic.LD_var _ -> true
+        | _ -> false
+      with LDecl.LdeclError _ -> false)
 
 (* -------------------------------------------------------------------- *)
 let pre_eqobs (cm : crushmode) (tc : tcenv1) =
@@ -603,7 +627,7 @@ let t_eqobs_inS_ (info : sim_info) (tc : tcenv1) =
 
   let eqo =
     match info.sim_eqs with Some eqo -> eqo | None ->
-      try  Mpv2.needed_eq ~rigid:(is_idxvar hyps) env (es_po es)
+      try  Mpv2.needed_eq ~rigid:(is_rigid hyps) env (es_po es)
       with _ -> tc_error !!tc "cannot infer the set of equalities" in
   
   let sim = init_sim hyps spec inv in
@@ -672,7 +696,7 @@ let t_eqobs_inF_ (info : sim_info) (tc : tcenv1) =
 
   let eqo =
     match info.sim_eqs with Some eqo -> eqo | None ->
-      try Mpv2.needed_eq ~rigid:(is_idxvar hyps) env (ef_po ef)
+      try Mpv2.needed_eq ~rigid:(is_rigid hyps) env (ef_po ef)
       with _ -> tc_error !!tc "cannot infer the set of equalities" in
 
   let eqo = Mpv2.remove env pv_res pv_res eqo in

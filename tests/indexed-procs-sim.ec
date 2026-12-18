@@ -268,6 +268,58 @@ expect fail "invalid index application for `M.c3': 0 index argument(s) expected,
 sim (M.c3[:n] ~ M.c3 : true).
 abort.
 
+(* a specification relates the arguments and the results: it is not used
+   for two instances with different signatures, the calls are left in
+   place *)
+module K = {
+  proc k {n} () : int array<:n> = {
+    return witness;
+  }
+
+  proc d3 () : int = {
+    k[:3]();
+    return 0;
+  }
+
+  proc d5 () : int = {
+    k[:5]();
+    return 0;
+  }
+}.
+
+lemma k_spec_all : equiv [K.d3 ~ K.d5 : true ==> ={res}].
+proof.
+proc.
+sim (K.k ~ K.k : true).
+(* [K.k[:3]() ~ K.k[:5]()] remains *)
+fail skip.
+by inline *; auto.
+qed.
+
+lemma k_spec_idx : equiv [K.d3 ~ K.d5 : true ==> ={res}].
+proof.
+proc.
+sim (K.k[:3] ~ K.k[:5] : true).
+fail skip.
+by inline *; auto.
+qed.
+
+lemma k_spec_top : equiv [K.k[:3] ~ K.k[:5] : true ==> true].
+proof.
+expect fail "not able to process"
+sim (K.k ~ K.k : true).
+abort.
+
+(* -------------------------------------------------------------------- *)
+(* The variables of the hypotheses have the same value on both sides *)
+lemma local_sim {n} (k : int) :
+  equiv [M.two[:n] ~ M.two[:n] : ={M.g} ==> res{1} + k = res{2} + k /\ ={M.g}].
+proof. proc; sim. qed.
+
+lemma local_sim' {n} (k : int) :
+  equiv [M.two[:n] ~ M.two[:n] : ={M.g} ==> res{1} + k = res{2} + k /\ ={M.g}].
+proof. sim. qed.
+
 (* -------------------------------------------------------------------- *)
 (* Abstract procedures *)
 module type OT = {
