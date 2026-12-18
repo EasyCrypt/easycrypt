@@ -14,6 +14,7 @@ module Mx    = EcPath.Mx
 module Mp    = EcPath.Mp
 module Mop   = EcPath.Mop
 module Mid   = EcIdent.Mid
+module Msym  = EcSymbols.Msym
 
 (* -------------------------------------------------------------------- *)
 type subst_name_clash = [
@@ -66,7 +67,27 @@ type subst = {
      indices of the use site. *)
   sb_defidx   : EcIdent.t list Mp.t;
   sb_moddef   : sub_moddef Mp.t; (* keyed by the source's TOP-LEVEL path *)
+  sb_xfext    : xfext;
 }
+
+(* Extra leading index arguments of the calls to (and judgments on) the
+   procedures that the closing of a section generalizes over its declared
+   indices.  A procedure is found from the (substituted) path of the
+   call: a concrete procedure by its path with the module arguments
+   removed, a procedure of a bound module (functor parameter, quantified
+   module) through the module type of the binder. *)
+and xfext = {
+  xe_proc : tindex list Mx.t;               (* argument-free xpath *)
+  xe_mty  : tindex list Msym.t Mp.t;        (* module type, procedure *)
+  xe_lmod : tindex list Msym.t Mid.t;       (* bound module, procedure *)
+}
+
+let xfext_empty = { xe_proc = Mx.empty; xe_mty = Mp.empty; xe_lmod = Mid.empty; }
+
+let xfext_is_empty (xe : xfext) =
+     Mx.is_empty xe.xe_proc
+  && Mp.is_empty xe.xe_mty
+  && Mid.is_empty xe.xe_lmod
 
 (* -------------------------------------------------------------------- *)
 let empty : subst = {
@@ -81,6 +102,7 @@ let empty : subst = {
   sb_def      = Mp.empty;
   sb_defidx   = Mp.empty;
   sb_moddef   = Mp.empty;
+  sb_xfext    = xfext_empty;
 }
 
 let is_empty s =
@@ -94,6 +116,7 @@ let is_empty s =
   && Mp.is_empty s.sb_tydef
   && Mp.is_empty s.sb_def
   && Mp.is_empty s.sb_moddef
+  && xfext_is_empty s.sb_xfext
 
 
 (* -------------------------------------------------------------------- *)
@@ -264,9 +287,47 @@ let rec subst_tindex (s : subst) (ti : tindex) : tindex =
       if l == l' && r == r' then ti else TIMul (l', r')
 
 (* -------------------------------------------------------------------- *)
+let xfext_key (xp : EcPath.xpath) =
+  match xp.x_top.m_top with
+  | `Concrete (p, sub) -> Some (EcPath.xpath (EcPath.mpath_crt p [] sub) xp.x_sub)
+  | `Local _ -> None
+
+(* The extra index arguments of a (substituted) procedure path. *)
+let xfext_proc (s : subst) (xp : EcPath.xpath) : tindex list =
+  let xe = s.sb_xfext in
+  if xfext_is_empty xe then [] else
+  match xp.x_top.m_top with
+  | `Concrete _ ->
+    odfl [] (Mx.find_opt (oget (xfext_key xp)) xe.xe_proc)
+  | `Local id ->
+    Mid.find_opt id xe.xe_lmod
+    |> obind (Msym.find_opt xp.x_sub)
+    |> odfl []
+
+let add_xfext_proc (s : subst) (xp : EcPath.xpath) (idx : tindex list) =
+  if List.is_empty idx then s else
+  let key = oget (xfext_key xp) in
+  { s with sb_xfext =
+      { s.sb_xfext with xe_proc = Mx.add key idx s.sb_xfext.xe_proc } }
+
+let add_xfext_modtype (s : subst) (p : EcPath.path) (idx : tindex list Msym.t) =
+  if Msym.is_empty idx then s else
+  { s with sb_xfext =
+      { s.sb_xfext with xe_mty = Mp.add p idx s.sb_xfext.xe_mty } }
+
+(* [x] is bound to a module of type [mty] (after substitution). *)
+let bind_xfext_local (s : subst) (x : EcIdent.t) (mty : module_type) =
+  match Mp.find_opt mty.mt_name s.sb_xfext.xe_mty with
+  | None -> s
+  | Some idx ->
+    { s with sb_xfext =
+        { s.sb_xfext with xe_lmod = Mid.add x idx s.sb_xfext.xe_lmod } }
+
+(* -------------------------------------------------------------------- *)
 let subst_xfun (s : subst) (xf : xfun) : xfun =
-  { xf_path = subst_xpath s xf.xf_path;
-    xf_idx  = List.map (subst_tindex s) xf.xf_idx; }
+  let xf_path = subst_xpath s xf.xf_path in
+  let xf_idx  = List.map (subst_tindex s) xf.xf_idx in
+  { xf_path; xf_idx = xfext_proc s xf_path @ xf_idx; }
 
 (* -------------------------------------------------------------------- *)
 let rec subst_ty (s : subst) (ty : ty) =
@@ -907,8 +968,9 @@ and fresh_glocal (s : subst) ((x, ty) : EcIdent.t * gty) =
      s, (xfresh, gty)
   | GTmem _ ->
      s, (x, gty)
-  | GTmodty _ ->
+  | GTmodty (mty, _) ->
      let s = add_module s x (EcPath.mident xfresh) in
+     let s = bind_xfext_local s xfresh mty in
      s, (xfresh, gty)
 
 (* -------------------------------------------------------------------- *)
@@ -986,6 +1048,7 @@ and subst_module (s : subst) (m : module_expr) =
           (fun (s : subst) (a, aty) ->
             let a'   = EcIdent.fresh a in
             let decl = (a', subst_modtype s aty) in
+            let s = bind_xfext_local s a' (snd decl) in
             add_module s a (EcPath.mident a'), decl)
         s m.me_params in
 
