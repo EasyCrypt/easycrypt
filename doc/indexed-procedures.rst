@@ -293,6 +293,60 @@ variable, added to the index variables of the subgoal, as for ``proc``.
    qed.
 
 ------------------------------------------------------------------------
+The ``eager`` tactics
+------------------------------------------------------------------------
+
+An eager judgment ``eager [S, f[:e₁] ~ g[:e₂], S' : P ==> Q]`` names
+its two procedures with their indices, like an ``equiv``. ``eager
+proc`` on concrete procedures works on their bodies instantiated at
+these indices, and ``eager call`` instantiates a lemma with index
+binders at the indices of the two calls.
+
+``eager proc I`` on an abstract procedure requires both sides to be the
+same abstract procedure at the same indices. The subgoals on an oracle
+(the eager judgment and the two equivalences) are stated, as for
+``proc``, for fresh index variables, the same on both sides, added to
+the index variables of the subgoal. The swapping statement ``S`` is
+the same in all the subgoals: it may use the index variables of the
+goal, not the fresh ones.
+
+.. ecproof::
+   :title: eager with an indexed oracle
+
+   require import AllCore IArray.
+
+   module type OT = {
+     proc o {n} (t : int array<:n>) : int array<:n>
+   }.
+
+   module type AT (O : OT) = {
+     proc a {k} (t : int array<:k>) : int array<:k>
+   }.
+
+   module O : OT = {
+     var c : int
+     var d : int
+
+     proc o {n} (t : int array<:n>) : int array<:n> = {
+       c <- c + n;
+       return t;
+     }
+   }.
+
+   lemma o_eager {n} :
+     eager [O.d <- 0;, O.o[:n] ~ O.o[:n], O.d <- 0; :
+       ={t, O.c, O.d} ==> ={res, O.c, O.d}].
+   proof. by eager proc; inline *; auto. qed.
+
+   lemma A_eager {k} (A <: AT {-O}) :
+     eager [O.d <- 0;, A(O).a[:k] ~ A(O).a[:k], O.d <- 0; :
+       ={t, glob A, O.c, O.d} ==> ={res, O.c, O.d}].
+   proof.
+     (*$*) eager proc (={O.c, O.d}) => //; try by sim.
+     exact (o_eager[:n]).
+   qed.
+
+------------------------------------------------------------------------
 Sections
 ------------------------------------------------------------------------
 
@@ -397,8 +451,8 @@ is generalised at the end of the section.
 Limitations
 ------------------------------------------------------------------------
 
-- The tactics ``eager``, ``fel`` and ``outline`` do not handle
-  procedures with index parameters.
+- The tactics ``fel`` and ``outline`` do not handle procedures with
+  index parameters.
 - ``sim`` compares the instantiated bodies syntactically: two instances
   at different indices are only related when their bodies are, and an
   abstract procedure only to itself at the same indices.

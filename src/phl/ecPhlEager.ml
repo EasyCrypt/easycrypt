@@ -346,15 +346,9 @@ let t_eager_fun_abs_r i tc =
      variables. *)
   check_only_global !!tc env s;
 
-  let (topl, _, oil, _), (topr, _, oir, _) =
-    abstract_info2 env fl.xf_path fr.xf_path in
-
-  (* The rule mixes the oracles of the two sides and of the two
-     procedures: index parameters are not supported. *)
-  if    has_iparams env fl.xf_path || has_iparams env fr.xf_path
-     || List.exists (has_iparams env) (OI.allowed oil @ OI.allowed oir) then
-    tc_error !!tc
-      "eager: does not handle procedures with index parameters";
+  (* Both sides are the same abstract procedure at the same indices:
+     the indices at which it calls its oracles depend on them. *)
+  let (topl, _, _, _), (topr, _, _, _) = abstract_info2_xf env fl fr in
 
   (* Side-condition (c): the swapping statement must not modify [glob A], where
      [A] is the abstract module underlying the eager functions [fl]/[fr]. An
@@ -371,26 +365,29 @@ let t_eager_fun_abs_r i tc =
           bad_s)
   end;
 
-  (* No index variable: the procedures have no index parameter. *)
+  (* The oracle subgoals come with fresh index variables [ids]: the
+     abstract procedure may call its oracles at any index.  The two
+     oracles of a subgoal are called at the same indices [ids], which
+     are rigid variables of the hypotheses of that subgoal only (see
+     [EcPhlFun.mutate_abs]).  The swapping statement [s] is typed
+     before [ids] are created and cannot mention them. *)
   let spec fl fr =
-    let pre, post, sg = EcPhlFun.FunAbsLow.equivF_abs_spec !!tc hyps env fl fr i in
-    assert (List.for_all (fun (ids, _) -> List.is_empty ids) sg);
-    (pre, post, List.map snd sg) in
+    EcPhlFun.FunAbsLow.equivF_abs_spec !!tc hyps env fl fr i in
 
   let pre, post, sg_e = spec fl fr in
   let _, _, sg_f = spec fr fr in
   let _, _, sg_g = spec fl fl in
 
-  let do_e og =
+  let do_e (ids, og) =
     let ef = destr_equivF og in
-    f_eagerF (ef_pr ef) s ef.ef_fl ef.ef_fr s (ef_po ef)
+    (ids, f_eagerF (ef_pr ef) s ef.ef_fl ef.ef_fr s (ef_po ef))
   in
 
-  let do_f og =
+  let do_f (ids, og) =
     let ef = destr_equivF og in
 
     let eqMem = eq_on_fun env i.ml i.mr ef.ef_fr.xf_path in
-    f_equivF (map_ts_inv2 f_and eqMem (ef_pr ef)) ef.ef_fl ef.ef_fl (ef_po ef)
+    (ids, f_equivF (map_ts_inv2 f_and eqMem (ef_pr ef)) ef.ef_fl ef.ef_fl (ef_po ef))
   in
 
   let sg_e = List.map do_e sg_e and sg_f = List.map do_f sg_f in
@@ -401,7 +398,7 @@ let t_eager_fun_abs_r i tc =
     |> List.concat_map (fun (x, (y, z)) -> [ x; y; z ])
   and sg_d = f_equivS EcMemory.abstract_mt EcMemory.abstract_mt i s s i in
 
-  let tactic tc = FApi.xmutate1 tc `EagerFunAbs (sg_d :: sg) in
+  let tactic tc = EcPhlFun.mutate_abs tc `EagerFunAbs (([], sg_d) :: sg) in
 
   FApi.t_last tactic (EcPhlConseq.t_eagerF_conseq pre post tc)
 
@@ -517,8 +514,16 @@ let process_call info tc =
     | _ -> tc_error !!tc "eager: invalid call specification"
   in
 
+  (* A lemma generalised over indices is used at the indices of the
+     calls. *)
+  let procs =
+    let es = tc1_as_equivS tc in
+    match s_last destr_call es.es_sl, s_first destr_call es.es_sr with
+    | Some ((_, fl, _), _), Some ((_, fr, _), _) -> Some (`Double (fl, fr))
+    | _, _ -> None in
+
   let pt, ax =
-    PT.tc1_process_full_closed_pterm_cut ~prcut:process_cut tc info
+    PT.tc1_process_full_closed_pterm_cut ?procs ~prcut:process_cut tc info
   in
   let eg = pf_as_eagerF !!tc ax in
 

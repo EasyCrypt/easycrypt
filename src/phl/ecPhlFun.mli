@@ -21,6 +21,13 @@ val process_fun_upto      : fun_upto_info -> FApi.backward
 val process_fun_to_code   : FApi.backward
 
 (* -------------------------------------------------------------------- *)
+(* [mutate_abs tc vx sg]: the subgoals [(ids, f)] of an abstract
+   procedure rule, [f] in the hypotheses of [tc] extended with the fresh
+   index variables [ids]. *)
+val mutate_abs :
+  tcenv1 -> 'a -> (EcIdent.t list * EcAst.form) list -> tcenv
+
+(* -------------------------------------------------------------------- *)
 module FunAbsLow : sig
   (* The subgoals come with the fresh index variables they quantify:
      an abstract procedure may call its oracles at any index. *)
