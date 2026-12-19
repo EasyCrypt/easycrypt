@@ -18,7 +18,9 @@ val process_seq : pcodegap1 pair -> pstmt -> pformula doption -> backward
     where [R₁] and [R₂] are provided manually (and equal if a single value was
     provided), as well as [S]. The predicate [={Q.1}] means equality on all free
     variables bound to the first memory in [Q]. Memory [m₂] is the implicitly
-    lambda-quantified memory of the right program. *)
+    lambda-quantified memory of the right program. The local variables of [S],
+    of the first memory of [R₁] and of the second memory of [R₂] must be
+    declared with the same type in both programs. *)
 
 val t_eager_seq : codegap1 pair -> stmt -> ts_inv pair -> backward
 (** Internal variant of [eager seq] *)
@@ -33,7 +35,9 @@ val process_if : backward
  --------------------------------------------
   S; if e then c₁ else c₂
    ~ if e' then c₁' else c₂'; S : P ==> Q
-    v} *)
+    v}
+    The local variables of [S] must be declared with the same type in both
+    programs. *)
 
 val t_eager_if : backward
 (** Internal variant of [eager if] *)
@@ -52,7 +56,9 @@ val process_while : pformula -> backward
     v}
     Where the invariant [I] is manually provided. Please note that the guard [e]
     is syntactically identical in both programs. Memory [m₂] is the implicitly
-    lambda-quantified memory of the right program. *)
+    lambda-quantified memory of the right program. The local variables of [S],
+    [e], [c], [c'] and [I] must be declared with the same type in both
+    programs. *)
 
 val t_eager_while : ts_inv -> backward
 (** Internal variant of [eager while] *)
