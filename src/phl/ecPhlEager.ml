@@ -29,27 +29,58 @@ let list_eq_to_form ml mr (l, l_glob) =
         (to_form mr l @ to_form_glob mr l_glob);
   }
 
+(** Ensures that the local program variables of [pvs] are declared with the
+    same type in the memory types [mt1] and [mt2]. The eager rules build
+    premises where code, predicates or equalities [x{1} = x{2}] coming from
+    one program are interpreted in the memory of the other one: they are
+    meaningful only for variables that have the same type in both. *)
+let check_local_types pf env (mt1, mt2) pvs =
+  let check pv ty =
+    let has_ty mt =
+      match EcMemory.lookup (get_loc pv) mt with
+      | Some (v, _, _) -> ER.EqTest.for_type env v.v_type ty
+      | None -> false
+    in
+    if is_loc pv && not (has_ty mt1 && has_ty mt2) then
+      tc_error_lazy pf (fun fmt ->
+          let ppe = EcPrinting.PPEnv.ofenv env in
+          Format.fprintf fmt
+            "eager: the local variable %a must be declared with the same \
+             type in both programs"
+            (EcPrinting.pp_pv ppe) pv)
+  in
+  PV.iter check (fun _ -> ()) pvs
+
+(** Variables read or written by the statement [s] *)
+let s_vars env s = PV.union (s_read env s) (s_write env s)
+
 (** Returns a formula that describes equality on all variables from one side of
     the memory present in the formula [q].
 
     Example: If [q] is [(a{ml} \/ b{m'} /\ c{ml})], (with [ml] the first bound
     memory, [mr] the second and [m'] another memory, distinct from [ml]) then
     this function returns [(a{ml} = a{mr} /\ c{ml} = c{mr})]. The result of this
-    operation is sometimes denoted [={q.m1}]. *)
-let eq_on_sided_form env { ml; mr; inv } =
-  PV.fv env ml inv |> PV.elements |> list_eq_to_form ml mr
+    operation is sometimes denoted [={q.m1}]. The memory types [mts] are the
+    ones of the premise where the equalities are used. *)
+let eq_on_sided_form pf env mts { ml; mr; inv } =
+  let pvs = PV.fv env ml inv in
+  check_local_types pf env mts pvs;
+  pvs |> PV.elements |> list_eq_to_form ml mr
 
 (** Returns a formula that describes equality on all variables from both
     memories in predicate [inv], as well as equality on all variables read from
     [c].
 
     This is used to implement what is denoted [Eq] in the module documentation,
-    i.e. equality on the whole memory. *)
-let eq_on_form_and_stmt env { ml; mr; inv } c =
-  s_read env c
-  |> PV.union (PV.fv env ml inv)
-  |> PV.union (PV.fv env mr inv)
-  |> PV.elements |> list_eq_to_form ml mr
+    i.e. equality on the whole memory. The memory types [mts] are the ones of
+    the premise where the equalities are used. *)
+let eq_on_form_and_stmt pf env mts { ml; mr; inv } c =
+  let pvs =
+    s_read env c
+    |> PV.union (PV.fv env ml inv)
+    |> PV.union (PV.fv env mr inv) in
+  check_local_types pf env mts pvs;
+  pvs |> PV.elements |> list_eq_to_form ml mr
 
 (** Equality on all variables from a function [f] *)
 let eq_on_fun env m1 m2 f =
@@ -62,7 +93,9 @@ let eq_on_fun env m1 m2 f =
     equivalence of the shape [s; c ~ c'; s], returns the same equivalence goal,
     as well as the terms c and c'.
 
-    Yields an error if the statements are not of the right form. *)
+    Yields an error if the local variables of [s] are not declared with the
+    same type in both programs, or if the statements are not of the right
+    form. *)
 let destruct_eager tc s =
   let env = FApi.tc1_env tc
   and es = tc1_as_equivS tc
@@ -73,6 +106,12 @@ let destruct_eager tc s =
   and c', z' = s_split env (gap_before_last_n ss) c' in
 
   let env, _, _ = FApi.tc1_eflat tc in
+
+  (* [s] is moved from one program to the other: its local variables must
+     have the same type in both. Checked before the comparison, which may
+     fail for this reason too. *)
+  check_local_types !!tc env (snd es.es_ml, snd es.es_mr) (s_vars env s);
+
   let z_eq_s = ER.EqTest.for_stmt env (stmt z) s
   and z'_eq_s = ER.EqTest.for_stmt env (stmt z') s in
 
@@ -167,14 +206,20 @@ let t_eager_seq_r (i, j) s (r2, r1) tc =
   let env, _, _ = FApi.tc1_eflat tc and eC, c, c' = destruct_eager tc s in
 
   let (_, ml_ty), (_, mr_ty) = (eC.es_ml, eC.es_mr) in
+
+  (* [R₁] is used with a right memory on the left in (c), and [R₂] with a
+     left memory on the right in (d) ([s] is checked by [destruct_eager]). *)
+  check_local_types !!tc env (ml_ty, mr_ty)
+    (PV.union (PV.fv env r1.ml r1.inv) (PV.fv env r2.mr r2.inv));
+
   let c1, c2 = s_split env i c and c1', c2' = s_split env j c' in
   let m = EcIdent.create "&m" in
   let existsP = EcSubst.ss_inv_exists_ml_ts_inv (m, ml_ty) (es_pr eC) in
   let eqMem1 =
     map_ts_inv2 f_and
-      (eq_on_form_and_stmt env r1 (stmt c1'))
+      (eq_on_form_and_stmt !!tc env (mr_ty, mr_ty) r1 (stmt c1'))
       (ss_inv_generalize_left existsP r1.ml)
-  and eqQ1 = eq_on_sided_form env (es_po eC) in
+  and eqQ1 = eq_on_sided_form !!tc env (ml_ty, ml_ty) (es_po eC) in
 
   let a =
     f_equivS ml_ty mr_ty (es_pr eC)
@@ -240,6 +285,14 @@ let t_eager_while_r i tc =
   let { ml; mr; inv = pr_inv } = es_pr es in
   let { es_ml = _, ml_ty; es_mr = _, mr_ty } = es in
 
+  (* The rule exchanges the bodies [c] and [c'] between the two memories,
+     and evaluates the guard [e] in both ([s] is checked by
+     [destruct_eager]). *)
+  check_local_types !!tc env (ml_ty, mr_ty)
+    (List.fold_left
+       (fun pvs c -> PV.union pvs (s_vars env c))
+       (e_read env e) [ c; c' ]);
+
   let sub_to_left_mem = 
     let open EcSubst in
     subst_expr (add_memory empty mr ml)
@@ -252,9 +305,9 @@ let t_eager_while_r i tc =
   let existsI = EcSubst.ss_inv_exists_ml_ts_inv (m, ml_ty) (es_pr es) in
   let eqMem1 =
     map_ts_inv2 f_and
-      (eq_on_form_and_stmt env i c')
+      (eq_on_form_and_stmt !!tc env (ml_ty, mr_ty) i c')
       (ss_inv_generalize_left existsI i.ml)
-  and eqI = eq_on_sided_form env i in
+  and eqI = eq_on_sided_form !!tc env (ml_ty, mr_ty) i in
 
   let el = ss_inv_of_expr ml e and er = ss_inv_of_expr mr e in
 
