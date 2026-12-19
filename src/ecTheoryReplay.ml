@@ -585,7 +585,9 @@ let rec replay_tyd (ove : _ ovrenv) (subst, ops, proofs, scope) (import, x, otyd
                      | _ -> assert false)
                   else
                     let tyargs = List.map tvar reftyd.tyd_params.tyvars in
-                    tconstr ~tyargs p in
+                    let indices =
+                      List.map (fun x -> TIVar x) reftyd.tyd_params.idxvars in
+                    tconstr ~indices ~tyargs p in
                 let decl =
                   { reftyd with
                       tyd_type     = Concrete body;
@@ -696,12 +698,13 @@ and replay_opd (ove : _ ovrenv) (subst, ops, proofs, scope) (import, x, oopd) =
         match EcEnv.Op.by_path_opt p env with
         | Some ({ op_kind = OB_oper _ } as refop) ->
           let tyargs = List.map tvar refop.op_tparams.tyvars in
+          let indices = List.map (fun x -> TIVar x) refop.op_tparams.idxvars in
           let body =
             if refop.op_clinline then
               (match refop.op_kind with
               | OB_oper (Some (OP_Plain body)) -> body
               | _ -> assert false)
-            else EcFol.f_op p ~tyargs refop.op_ty in
+            else EcFol.f_op p ~indices ~tyargs refop.op_ty in
           let decl =
             { refop with
                 op_kind = OB_oper (Some (OP_Plain body));
@@ -790,7 +793,9 @@ and replay_opd (ove : _ ovrenv) (subst, ops, proofs, scope) (import, x, oopd) =
                   clone_error env (CE_InlinedOpIsForm (snd ove.ovre_prefix, x))
               in
               let subst1 = (newop.op_tparams.tyvars, body) in
-              let subst  = EcSubst.add_opdef subst (xpath ove x) subst1
+              let subst  =
+                EcSubst.add_opdef ~idxs:newop.op_tparams.idxvars
+                  subst (xpath ove x) subst1
               in  (newop, subst, x, false)
       in
 
@@ -892,12 +897,13 @@ and replay_prd (ove : _ ovrenv) (subst, ops, proofs, scope) (import, x, oopr) =
           match EcEnv.Op.by_path_opt p env with
           | Some ({ op_kind = OB_pred _ } as refop) ->
               let tyargs = List.map tvar refop.op_tparams.tyvars in
+              let indices = List.map (fun x -> TIVar x) refop.op_tparams.idxvars in
               let body   =
                 if refop.op_clinline then
                   (match refop.op_kind with
                   | OB_pred (Some (PR_Plain body)) -> body
                   | _ -> assert false)
-                else EcFol.f_op p ~tyargs refop.op_ty in
+                else EcFol.f_op p ~indices ~tyargs refop.op_ty in
               let newpr =
                 { refop with
                   op_kind = OB_pred (Some (PR_Plain body));
@@ -928,7 +934,9 @@ and replay_prd (ove : _ ovrenv) (subst, ops, proofs, scope) (import, x, oopr) =
 
         | `Inline _ ->
             let subst1 = (newpr.op_tparams.tyvars, body) in
-            let subst  = EcSubst.add_pddef subst (xpath ove x) subst1 in
+            let subst  =
+              EcSubst.add_pddef ~idxs:newpr.op_tparams.idxvars
+                subst (xpath ove x) subst1 in
             (newpr, subst, x)
 
     in
