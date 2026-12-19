@@ -275,12 +275,8 @@ and i_eqobs_in il ir sim local (eqo:Mpv2.t) =
 
   | Smatch(el,bsl), Smatch(er, bsr) ->
     let env = sim.sim_env in
-    let typl, _, tyinstl = oget (EcEnv.Ty.get_top_decl el.e_ty env) in
-    let typr, _, tyinstr = oget (EcEnv.Ty.get_top_decl el.e_ty env) in
-    let test =
-      EcPath.p_equal typl typr &&
-        List.for_all2 (EcReduction.EqTest.for_type env) tyinstl tyinstr in
-    if not test then raise EqObsInError;
+    if not (EcReduction.EqTest.for_type env el.e_ty er.e_ty) then
+      raise EqObsInError;
     let rsim = ref sim in
     let doit eqs1 (argsl,sl) (argsr, sr) =
       let local = Mpv2.enter_local env local argsl argsr in
