@@ -34,6 +34,38 @@ let mt_equal_gen = EcAst.mt_equal_gen
 
 let mt_equal = EcAst.mt_equal
 
+(* -------------------------------------------------------------------- *)
+(* A memory of type [mt2] can be used where [mt1] is expected: returns  *)
+(* the first local variable of [mt1] missing from [mt2], if any. A      *)
+(* procedure pre-memory (with [arg]) only includes itself.              *)
+let mt_incl_gen ty_equal (Lmt_concrete mt1) (Lmt_concrete mt2) =
+  match mt1, mt2 with
+  | None, _ -> None
+
+  | Some lmt1, _ when lmt1.lmt_name <> None ->
+    let ov_equal v1 v2 =
+      v1.ov_name = v2.ov_name && ty_equal v1.ov_type v2.ov_type in
+    let same =
+      match mt2 with
+      | Some lmt2 ->
+           lmt1.lmt_name = lmt2.lmt_name
+        && List.all2 ov_equal lmt1.lmt_decl lmt2.lmt_decl
+      | None -> false
+    in if same then None else lmt1.lmt_name
+
+  | Some lmt1, _ ->
+    let bound x ty1 =
+      match mt2 with
+      | Some { lmt_name = None; lmt_proj } -> begin
+          match Msym.find_opt x lmt_proj with
+          | Some (_, ty2) -> ty_equal ty1 ty2
+          | None -> false
+        end
+      | _ -> false in
+    Msym.bindings lmt1.lmt_proj
+    |> List.find_opt (fun (x, (_, ty1)) -> not (bound x ty1))
+    |> omap fst
+
 let mt_iter_ty f (Lmt_concrete mt) =
   oiter (fun lmt -> List.iter (fun v -> f v.ov_type) lmt.lmt_decl) mt
 
