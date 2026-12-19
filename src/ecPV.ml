@@ -1032,10 +1032,12 @@ module Mpv2 = struct
       | Flocal id1, Flocal id2 when
           opt_equal EcIdent.id_equal (Some id1) (Mid.find_opt id2 local) -> eqs
       | Fpvar(pv1,m1), Fpvar(pv2,m2)
-          when EcIdent.id_equal ml m1 && EcIdent.id_equal mr m2 ->
+          when EcIdent.id_equal ml m1 && EcIdent.id_equal mr m2
+            && EcReduction.EqTest.for_type env f1.f_ty f2.f_ty ->
           add env f1.f_ty pv1 pv2 eqs
       | Fpvar(pv2,m2), Fpvar(pv1,m1)
-          when EcIdent.id_equal ml m1 && EcIdent.id_equal mr m2 ->
+          when EcIdent.id_equal ml m1 && EcIdent.id_equal mr m2
+            && EcReduction.EqTest.for_type env f1.f_ty f2.f_ty ->
           add env f1.f_ty pv1 pv2 eqs
       | Fglob(_,m2), Fglob(_,m1)
         when EcIdent.id_equal ml m1 && EcIdent.id_equal mr m2 ->
@@ -1125,6 +1127,20 @@ module Mpv2 = struct
     Sm.iter fg fv.PV.s_gl;
     { s_pv = !pv; s_gl = !gl }
 
+  (* [inter_typed env fv1 fv2]: the variables read on both sides, the
+     program variables being kept only when their types on the two sides
+     are convertible.  Two local variables with the same name may have
+     different types on the two sides; as the conversion compares the
+     types of program variables, when [e1] and [e2] are convertible no
+     occurrence of such a variable is paired with one of the other side:
+     all were removed by reduction, and the values of [e1] and [e2] do
+     not depend on it. *)
+  let inter_typed env fv1 fv2 =
+    let check _ ty1 ty2 =
+      if EcReduction.EqTest.for_type env ty1 ty2 then Some ty2 else None in
+    { PV.s_pv = Mnpv.inter check fv1.PV.s_pv fv2.PV.s_pv;
+      PV.s_gl = Sm.inter fv1.PV.s_gl fv2.PV.s_gl }
+
 (*add_eqs env local eqs e1 e2 : collect a set of equalities with ensure the
    equality of e1 and e2 *)
   let rec add_eqs_loc env local eqs e1 e2 =
@@ -1160,10 +1176,10 @@ module Mpv2 = struct
       when EcReduction.EqTest.for_type env ty1 ty2
         && EcReduction.EqTest.for_type env b1.e_ty b2.e_ty ->
       List.fold_left2 (add_eqs_loc env local) eqs (b1::es1) (b2::es2)
-    | _, _ when EcReduction.EqTest.for_expr env e1 e2 -> 
+    | _, _ when EcReduction.EqTest.for_expr env e1 e2 ->
       let fv1 = e_read env e1 in
       let fv2 = e_read env e2 in
-      union eqs (eq_refl (PV.inter fv1 fv2))
+      union eqs (eq_refl (inter_typed env fv1 fv2))
     | _, _ -> raise EqObsInError
 
   let add_eqs env e1 e2 eqs =  add_eqs_loc env Mid.empty eqs e1 e2
