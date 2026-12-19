@@ -623,7 +623,7 @@ let pp_thname scenv =
   EcPrinting.pp_thname (EcPrinting.PPEnv.ofenv scenv.sc_env)
 
 (* -------------------------------------------------------------------- *)
-let locality (env : EcEnv.env) (who : cbarg) =
+let rec locality (env : EcEnv.env) (who : cbarg) =
   match who with
   | `Type p -> (EcEnv.Ty.by_path p env).tyd_loca
   | `Op   p -> (EcEnv.Op.by_path p env).op_loca
@@ -631,6 +631,15 @@ let locality (env : EcEnv.env) (who : cbarg) =
   | `Typeclass p -> ((EcEnv.TypeClass.by_path p env).tc_loca :> locality)
   | `Module mp -> begin
     match EcEnv.Mod.by_mpath_opt mp env with
+    | Some ({ me_body = ME_Alias (_, target) }, Some `Global) ->
+      (* A global alias of a module that depends on a declared module
+         is expanded when the section is closed (see
+         [generalize_module]): it cannot be used where a declared
+         module cannot. *)
+      let rec declared (mp : mpath) =
+           locality env (`Module (m_functor mp)) = `Declare
+        || List.exists declared mp.m_args in
+      if declared target then `Declare else `Global
     | Some (_, Some lc) -> lc
     | _ ->
       let id = EcPath.mget_ident mp in

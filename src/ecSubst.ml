@@ -25,7 +25,8 @@ exception InconsistentSubst
 
 (* -------------------------------------------------------------------- *)
 (* A module-definition substitution: references to a source module
-   expression are re-rooted onto a destination module.  The source is a
+   expression are re-rooted onto a destination module (concrete, or an
+   application of an abstract module).  The source is a
    concrete module expression [P(a1..an).q] (possibly applied, possibly
    a sub-module), recorded as its top-level path [P] (the map key), its
    arguments [sm_args] and its inner path [sm_sub].  A reference
@@ -134,17 +135,23 @@ let _moddef_apply (md : sub_moddef) (args : EcPath.mpath list)
   in
 
   match sub_rem, args_rem with
-  | Some sub_rem, Some args_rem ->
-    let (d_p, d_sub, d_args) =
-      match md.sm_dst with
-      | { m_top = `Concrete (d_p, d_sub); m_args = d_args } ->
-        (d_p, d_sub, d_args)
-      | _ -> assert false in
-    let cat_sub =
-      match d_sub with
-      | None       -> sub_rem
-      | Some d_sub -> Some (EcPath.poappend d_sub sub_rem) in
-    Some (EcPath.mpath_crt d_p (d_args @ args_rem) cat_sub)
+  | Some sub_rem, Some args_rem -> begin
+    match md.sm_dst with
+    | { m_top = `Concrete (d_p, d_sub); m_args = d_args } ->
+      let cat_sub =
+        match d_sub with
+        | None       -> sub_rem
+        | Some d_sub -> Some (EcPath.poappend d_sub sub_rem) in
+      Some (EcPath.mpath_crt d_p (d_args @ args_rem) cat_sub)
+
+    | { m_top = `Local id; m_args = d_args } ->
+      (* An abstract destination (an alias of an application of a
+         declared module, inlined when its section is closed): it has
+         no sub-modules nor named variables, so neither does the
+         source. *)
+      assert (Option.is_none sub_rem);
+      Some (EcPath.mpath_abs id (d_args @ args_rem))
+  end
 
   | _, _ -> None
 
@@ -362,7 +369,6 @@ let add_moddef (s : subst) ~(src : EcPath.mpath) ~(dst : EcPath.mpath) =
     | `Concrete (p, sub) -> (p, sub)
     | `Local _ -> assert false in
   assert (Mp.find_opt p s.sb_moddef = None);
-  assert (EcPath.is_concrete dst);
   { s with sb_moddef =
       Mp.add p { sm_args = src.m_args; sm_sub = sub; sm_dst = dst; }
         s.sb_moddef }
