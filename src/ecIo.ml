@@ -149,9 +149,12 @@ let lexer ?(checkpoint : _ I.checkpoint option) (ecreader : ecreader_r) =
 let drain (ecreader : ecreader) =
   let ecreader = Disposable.get ecreader in
 
+  (* Skip the rest of the current command, up to its final dot.  The
+     end of the input also stops it: the lexer then keeps returning
+     [EOF], that the next parse reads as the end of the script. *)
   let rec drain () =
     match lexer ecreader with
-    | (EcParser.FINAL _, _, _) -> ()
+    | (EcParser.FINAL _, _, _) | (EcParser.EOF, _, _) -> ()
     | _ | exception EcLexer.LexicalError _ -> drain ()
   in
     if not ecreader.ecr_atstart then
