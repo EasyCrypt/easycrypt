@@ -956,17 +956,18 @@ module Ax = struct
       match check with
       | false -> PSNoCheck
       | true  ->
-          (* Section-declared indices are natural numbers.  Those actually
-             used by this lemma are registered as int-typed idxvars in the
-             proof hypotheses (so tactics/SMT resolve them); generalization
-             re-adds a [{n}] binder on close.  Indices the lemma does not
-             mention are left out entirely.  Their non-negativity is NOT
-             injected automatically: proofs that need [0 <= n] obtain it
-             explicitly (e.g. from [Int.ge0_index]). *)
+          (* Section-declared indices are natural numbers.  They are
+             registered as int-typed idxvars in the proof hypotheses (so
+             tactics/SMT resolve them); generalization re-adds a [{n}]
+             binder on close to the lemmas whose statement depends on
+             them.  All of them are registered, not only those that occur
+             in the statement: the proof may use an index the statement
+             does not mention (e.g. [have h : 0 <= n by smt(ge0_index)]).
+             Their non-negativity is NOT injected automatically: proofs
+             that need [0 <= n] obtain it explicitly (e.g. from
+             [Int.ge0_index]). *)
           let used_idxs =
-            let fv = EcSection.form_idx_fv axd.ax_spec in
-            List.filter (fun id -> Mid.mem id fv)
-              (EcEnv.declared_indices (env scope)) in
+            List.rev (EcEnv.declared_indices (env scope)) in
           let proof_tparams : ty_params =
             { axd.ax_tparams with
               idxvars = axd.ax_tparams.idxvars @ used_idxs } in
