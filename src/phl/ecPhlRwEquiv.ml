@@ -16,6 +16,7 @@ open EcLowPhlGoal
 type rwe_error =
   | RWE_InvalidFunction of xpath * xpath
   | RWE_InvalidPosition
+  | RWE_InvalidSignature of xpath * xpath
 
 exception RwEquivError of rwe_error
 
@@ -77,6 +78,14 @@ let t_rewrite_equiv
 
   (* Construct the new program that we want *)
   let rargs, rlv = odfl (largs, llv) rargslv in
+
+  (* Make sure the new call is well-typed w.r.t. the signature of new_func *)
+  let fsig = (EcEnv.Fun.by_xpath new_func env).f_sig in
+  let eqty = EcReduction.EqTest.for_type env in
+  if not (eqty EcTypes.(ttuple (List.map e_ty rargs)) fsig.fs_arg)
+  || not (omap_dfl (fun lv -> eqty (ty_of_lv lv) fsig.fs_ret) true rlv) then
+    rwe_error (RWE_InvalidSignature (func, new_func));
+
   let prog = s_call (rlv, new_func, rargs) in
   let prog = s_seq prefix (s_seq prog suffix) in
 
@@ -174,3 +183,9 @@ let process_rewrite_equiv info tc =
       tc_error !!tc "rewrite equiv: function mismatch\nExpected %s but got %s" (x_tostring wanted) (x_tostring got)
   | RwEquivError RWE_InvalidPosition ->
       tc_error !!tc "rewrite equiv: targetted instruction is not a function call"
+  | RwEquivError (RWE_InvalidSignature (old_func, new_func)) ->
+      tc_error !!tc
+        "rewrite equiv: the call to %s does not match the signature of %s\n\
+         when the two procedures have different signatures, give the arguments\n\
+         and the left-value of the new call explicitly: `lemma (args :@@ lv)`"
+        (x_tostring old_func) (x_tostring new_func)
