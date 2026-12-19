@@ -62,6 +62,9 @@ type subst = {
   (* (idxvars, tyvars, body) — both binder lists may be empty. *)
   sb_tydef    : (EcIdent.t list * EcIdent.t list * ty) Mp.t;
   sb_def      : (EcIdent.t list * [`Op of  expr | `Pred of form]) Mp.t;
+  (* The index parameters of the operators of [sb_def], bound to the
+     indices of the use site. *)
+  sb_defidx   : EcIdent.t list Mp.t;
   sb_moddef   : sub_moddef Mp.t; (* keyed by the source's TOP-LEVEL path *)
 }
 
@@ -76,6 +79,7 @@ let empty : subst = {
   sb_fmem     = Mid.empty;
   sb_tydef    = Mp.empty;
   sb_def      = Mp.empty;
+  sb_defidx   = Mp.empty;
   sb_moddef   = Mp.empty;
 }
 
@@ -393,12 +397,18 @@ let add_tydef (s : subst) p ((idxs, ids, ty) : EcIdent.t list * EcIdent.t list *
   assert (Mp.find_opt p s.sb_tydef = None);
   { s with sb_tydef = Mp.add p (idxs, ids, ty) s.sb_tydef }
 
-let add_opdef (s : subst) p (ids, f) =
+let add_defidx (s : subst) p (idxs : EcIdent.t list) =
+  if List.is_empty idxs then s else
+  { s with sb_defidx = Mp.add p idxs s.sb_defidx }
+
+let add_opdef ?(idxs = []) (s : subst) p (ids, f) =
   assert (Mp.find_opt p s.sb_def = None);
+  let s = add_defidx s p idxs in
   { s with sb_def = Mp.add p (ids, (`Op f)) s.sb_def }
 
-let add_pddef (s : subst) p (ids, f) =
+let add_pddef ?(idxs = []) (s : subst) p (ids, f) =
   assert (Mp.find_opt p s.sb_def = None);
+  let s = add_defidx s p idxs in
   { s with sb_def = Mp.add p (ids, `Pred f) s.sb_def }
 
 (* [src] is a concrete module expression (possibly applied, possibly a
@@ -414,6 +424,35 @@ let add_moddef (s : subst) ~(src : EcPath.mpath) ~(dst : EcPath.mpath) =
   { s with sb_moddef =
       Mp.add p { sm_args = src.m_args; sm_sub = sub; sm_dst = dst; }
         s.sb_moddef }
+
+
+(* -------------------------------------------------------------------- *)
+(* Bind the index variable [x] to the index [ti], in index positions and
+   as an integer term (an index variable is also a local of type int).
+   The integer binding is skipped when [ti] still has unification
+   variables: it then has no integer counterpart. *)
+let add_idxvar (s : subst) (x : EcIdent.t) (ti : tindex) : subst =
+  let s = { s with sb_idxvar = Mid.add x ti s.sb_idxvar } in
+  match EcCoreFol.f_of_tindex_opt ti with
+  | None   -> s
+  | Some f -> add_flocal s x f
+
+let add_idxvars (s : subst) (xs : EcIdent.t list) (tis : tindex list) : subst =
+  List.fold_left2 add_idxvar s xs tis
+
+(* Bind the index parameters of the operator [p] of [sb_def] to the
+   indices [ta] of a use site.  A use site without indices is a
+   recursive call in the body of a recursive operator, at the indices of
+   the definition: they are left in place.  Any other use site gives all
+   the index parameters (leaving some of them unbound would leave them
+   free in the result). *)
+let defidx_subst (s : subst) (p : EcPath.path) (ta : targs) (s' : subst) =
+  match Mp.find_opt p s.sb_defidx with
+  | Some _ when List.is_empty ta.indices -> s'
+  | Some idxs ->
+    assert (List.compare_lengths idxs ta.indices = 0);
+    List.fold_left2 add_idxvar s' idxs ta.indices
+  | None -> s'
 
 (* -------------------------------------------------------------------- *)
 let subst_flocal (s : subst) (f : form) =
@@ -463,13 +502,13 @@ let rec subst_expr (s : subst) (e : expr) =
       let ty   = subst_ty  s e.e_ty in
       let body = oget (get_opdef s p) in
       let args = List.map (subst_expr s) args in
-      subst_eop ty ta args body
+      subst_eop (defidx_subst s p ta empty) ty ta args body
 
   | Eop (p, ta) when has_opdef s p ->
       let ta   = subst_targs s ta in
       let ty   = subst_ty  s e.e_ty in
       let body = oget (get_opdef s p) in
-      subst_eop ty ta [] body
+      subst_eop (defidx_subst s p ta empty) ty ta [] body
 
   | Eop (p, ta) ->
       let p  = subst_path s p in
@@ -492,12 +531,13 @@ let rec subst_expr (s : subst) (e : expr) =
 
 (* -------------------------------------------------------------------- *)
 and subst_eop
+  (s0  : subst)
   (ety : ty)
   (ta : targs)
   (args : expr list)
   ((tyids, e) : EcIdent.t list * expr)
 =
-  let s = add_tyvars empty tyids ta.types in
+  let s = add_tyvars s0 tyids ta.types in
 
   let (s, args, e) =
     match e.e_node with
@@ -650,13 +690,13 @@ let rec subst_form (s : subst) (f : form) =
       let ty   = subst_ty  s f.f_ty in
       let body = oget (get_def s p) in
       let args = List.map (subst_form s) args in
-      subst_fop ty ta args body
+      subst_fop (defidx_subst s p ta empty) ty ta args body
 
   | Fop (p, ta) when has_def s p ->
       let ta   = subst_targs s ta in
       let ty   = subst_ty  s f.f_ty in
       let body = oget (get_def s p) in
-      subst_fop ty ta [] body
+      subst_fop (defidx_subst s p ta empty) ty ta [] body
 
   | Fop (p, ta) ->
       let p   = subst_path s p in
@@ -750,12 +790,13 @@ let rec subst_form (s : subst) (f : form) =
 
 (* -------------------------------------------------------------------- *)
 and subst_fop
+  (s0  : subst)
   (fty : ty)
   (ta : targs)
   (args : form list)
   ((tyids, f) : EcIdent.t list * form)
 =
-  let s = add_tyvars empty tyids ta.types in
+  let s = add_tyvars s0 tyids ta.types in
 
   let (s, args, f) =
     match f.f_node with

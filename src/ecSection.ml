@@ -957,6 +957,20 @@ let form_idx_fv (f : form) : int Mid.t =
     EcFol.f_iter aux f
   in aux f; !acc
 
+(* Free index variables of the body of a recursive operator. *)
+let opfix_idx_fv (opfix : opfix) : int Mid.t =
+  let fv =
+    List.fold_left (fun fv (_, ty) -> ty_idx_fv fv ty)
+      (ty_idx_fv Mid.empty opfix.opf_resty) opfix.opf_args in
+  let rec fv_branches fv = function
+    | OPB_Leaf (l, e) ->
+      let fv = expr_idx_fv fv e in
+      List.fold_left (fun fv l ->
+          List.fold_left (fun fv (_, ty) -> ty_idx_fv fv ty) fv l) fv l
+    | OPB_Branch p ->
+      Parray.fold_left (fun fv ob -> fv_branches fv ob.opb_sub) fv p in
+  fv_branches fv opfix.opf_branches
+
 let rec generalize_extra_args binds fv =
   match binds with
   | [] -> []
@@ -1071,9 +1085,11 @@ let generalize_opdecl to_gen prefix (name, operator) =
             tyvars  = extra @ operator.op_tparams.tyvars; } in
         let opty = operator.op_ty in
         let args = List.map tvar tparams.tyvars in
-        let tosubst = (operator.op_tparams.tyvars, e_op path ~tyargs:args opty) in
+        let idxs = operator.op_tparams.idxvars in
+        let indices = List.map (fun x -> TIVar x) tparams.idxvars in
+        let tosubst = (operator.op_tparams.tyvars, e_op path ~indices ~tyargs:args opty) in
         let tg_subst =
-          EcSubst.add_opdef to_gen.tg_subst path tosubst in
+          EcSubst.add_opdef ~idxs to_gen.tg_subst path tosubst in
         tg_subst, mk_op ~opaque:operator.op_opaque tparams opty None `Global
 
       | OB_pred None ->
@@ -1084,9 +1100,11 @@ let generalize_opdecl to_gen prefix (name, operator) =
             tyvars  = extra @ operator.op_tparams.tyvars; } in
         let opty = operator.op_ty in
         let args = List.map tvar tparams.tyvars in
-        let tosubst = (operator.op_tparams.tyvars, f_op path ~tyargs:args opty) in
+        let idxs = operator.op_tparams.idxvars in
+        let indices = List.map (fun x -> TIVar x) tparams.idxvars in
+        let tosubst = (operator.op_tparams.tyvars, f_op path ~indices ~tyargs:args opty) in
         let tg_subst =
-          EcSubst.add_pddef to_gen.tg_subst path tosubst in
+          EcSubst.add_pddef ~idxs to_gen.tg_subst path tosubst in
         tg_subst, mk_op ~opaque:operator.op_opaque tparams opty None `Global
 
       | OB_oper (Some body) ->
@@ -1094,7 +1112,10 @@ let generalize_opdecl to_gen prefix (name, operator) =
         let extra_t = generalize_extra_ty to_gen fv in
         let idxfv =
           ty_idx_fv
-            (match body with OP_Plain f -> form_idx_fv f | _ -> Mid.empty)
+            (match body with
+             | OP_Plain f -> form_idx_fv f
+             | OP_Fix opfix -> opfix_idx_fv opfix
+             | _ -> Mid.empty)
             operator.op_ty in
         let extra_i = generalize_extra_idx to_gen idxfv in
         let tparams : ty_params =
@@ -1110,7 +1131,8 @@ let generalize_opdecl to_gen prefix (name, operator) =
             operator.op_ty in
         let tosubst = (operator.op_tparams.tyvars, e) in
         let tg_subst =
-          EcSubst.add_opdef to_gen.tg_subst path tosubst in
+          EcSubst.add_opdef ~idxs:operator.op_tparams.idxvars
+            to_gen.tg_subst path tosubst in
         let body =
           match body with
           | OP_Constr _ | OP_Record _ | OP_Proj _ | OP_Exn _ -> assert false
@@ -1118,7 +1140,9 @@ let generalize_opdecl to_gen prefix (name, operator) =
           | OP_Plain f ->
             OP_Plain (f_lambda (List.map (fun (x, ty) -> (x, GTty ty)) extra_a) f)
           | OP_Fix opfix ->
-            let subst = EcSubst.add_opdef EcSubst.empty path tosubst in
+            let subst =
+              EcSubst.add_opdef ~idxs:operator.op_tparams.idxvars
+                EcSubst.empty path tosubst in
             let nb_extra = List.length extra_a in
             let opf_struct =
               let (l,i) = opfix.opf_struct in
@@ -1144,13 +1168,15 @@ let generalize_opdecl to_gen prefix (name, operator) =
         let extra_a = generalize_extra_args to_gen.tg_binds fv in
         let op_ty   = toarrow (List.map snd extra_a) operator.op_ty in
         let t_args  = List.map tvar op_tparams.tyvars in
-        let fop = f_op path ~tyargs:t_args op_ty in
+        let i_args  = List.map (fun id -> TIVar id) op_tparams.idxvars in
+        let fop = f_op path ~indices:i_args ~tyargs:t_args op_ty in
         let f   =
           f_app fop (List.map (fun (id,ty) -> f_local id ty) extra_a)
             operator.op_ty in
         let tosubst = (operator.op_tparams.tyvars, f) in
         let tg_subst =
-          EcSubst.add_pddef to_gen.tg_subst path tosubst in
+          EcSubst.add_pddef ~idxs:operator.op_tparams.idxvars
+            to_gen.tg_subst path tosubst in
         let body =
           match body with
           | PR_Plain f ->
