@@ -20,6 +20,8 @@ type pt_env = {
   pte_ue : EcUnify.unienv;
   pte_ev : EcMatching.mevmap ref;
   pte_lc : EcEnv.simplify_context;  (* proof-local simplify context *)
+  pte_mt : EcMemory.memtype EcIdent.Mid.t ref;
+                                    (* expected types of the memory metavars *)
 }
 
 type pt_ev = {
@@ -47,6 +49,7 @@ type apperror =
   | AE_NotFunctional
   | AE_InvalidArgForm     of invalid_arg_form
   | AE_InvalidArgMod      of EcTyping.tymod_cnv_failure
+  | AE_InvalidArgMem      of (EcMemory.memory * EcSymbols.symbol)
   | AE_InvalidArgProof    of (form * form)
   | AE_InvalidArgModRestr of EcTyping.restriction_error
 
@@ -84,11 +87,13 @@ let ptenv ?(simpl = EcEnv.SimplifyContext.empty) pe hyps (ue, ev) =
     pte_hy = hyps;
     pte_ue = EcUnify.UniEnv.copy ue;
     pte_ev = ref ev;
-    pte_lc = simpl; }
+    pte_lc = simpl;
+    pte_mt = ref EcIdent.Mid.empty; }
 
 (* -------------------------------------------------------------------- *)
 let copy pe =
-  ptenv ~simpl:pe.pte_lc pe.pte_pe pe.pte_hy (pe.pte_ue, !(pe.pte_ev))
+  let pe' = ptenv ~simpl:pe.pte_lc pe.pte_pe pe.pte_hy (pe.pte_ue, !(pe.pte_ev)) in
+  { pe' with pte_mt = ref !(pe.pte_mt) }
 
 (* -------------------------------------------------------------------- *)
 let ptenv_of_penv ?(simpl = EcEnv.SimplifyContext.empty) (hyps : LDecl.hyps) (pe : proofenv) =
@@ -96,7 +101,32 @@ let ptenv_of_penv ?(simpl = EcEnv.SimplifyContext.empty) (hyps : LDecl.hyps) (pe
     pte_hy = hyps;
     pte_ue = PT.unienv_of_hyps hyps;
     pte_ev = ref EcMatching.MEV.empty;
-    pte_lc = simpl; }
+    pte_lc = simpl;
+    pte_mt = ref EcIdent.Mid.empty; }
+
+(* -------------------------------------------------------------------- *)
+let tc_pterm_apperror pte ?loc (kind : apperror) =
+  let ue = EcUnify.UniEnv.copy pte.pte_ue in
+  let pe = !(pte.pte_ev) in
+  let hy = pte.pte_hy in
+  tc_error_exn ?loc pte.pte_pe (ProofTermError ((hy, ue, pe), kind))
+
+(* -------------------------------------------------------------------- *)
+let pf_unify (pt : pt_env) ty1 ty2 =
+  let ue = EcUnify.UniEnv.copy pt.pte_ue in
+  EcUnify.unify (LDecl.toenv pt.pte_hy) ue ty1 ty2;
+  EcUnify.UniEnv.restore ~dst:pt.pte_ue ~src:ue
+
+(* -------------------------------------------------------------------- *)
+(* A memory of type [mt] can be passed where a memory of type [emt] is  *)
+(* expected iff [emt] is included in [mt] (see [EcMemory.mt_incl_gen]). *)
+let check_mem_arg ?loc (pe : pt_env) (emt : memtype) (m : memory) =
+  let ty_equal ty1 ty2 =
+    try  pf_unify pe ty1 ty2; true
+    with EcUnify.UnificationFailure _ -> false in
+  EcEnv.Memory.byid m (LDecl.toenv pe.pte_hy) |> oiter (fun (_, mt) ->
+    EcMemory.mt_incl_gen ty_equal emt mt |> oiter (fun x ->
+      tc_pterm_apperror ?loc pe (AE_InvalidArgMem (m, x))))
 
 (* -------------------------------------------------------------------- *)
 let rec get_head_symbol (pt : pt_env) (f : form) =
@@ -114,6 +144,10 @@ let can_concretize (pt : pt_env) =
 
 (* -------------------------------------------------------------------- *)
 let concretize_env pe =
+  !(pe.pte_mt) |> Mid.iter (fun x emt ->
+    match MEV.get x `Mem !(pe.pte_ev) with
+    | Some (`Set (`Mem m)) -> check_mem_arg pe emt m
+    | _ -> ());
   CPTEnv (EcMatching.MEV.assubst pe.pte_ue !(pe.pte_ev) (LDecl.toenv pe.pte_hy))
 
 (* -------------------------------------------------------------------- *)
@@ -168,13 +202,6 @@ let concretize_gen ({ ptev_env = pe } as pt) ids =
 let concretize ({ ptev_env = pe } as pt) =
   let (CPTEnv subst) as cptenv = concretize_env pe in
   (concretize_e_pt cptenv pt.ptev_pt, Fsubst.f_subst subst pt.ptev_ax)
-
-(* -------------------------------------------------------------------- *)
-let tc_pterm_apperror pte ?loc (kind : apperror) =
-  let ue = EcUnify.UniEnv.copy pte.pte_ue in
-  let pe = !(pte.pte_ev) in
-  let hy = pte.pte_hy in
-  tc_error_exn ?loc pte.pte_pe (ProofTermError ((hy, ue, pe), kind))
 
 (* -------------------------------------------------------------------- *)
 let pt_of_hyp pf hyps x =
@@ -420,12 +447,6 @@ let pf_find_occurence (pt : pt_env) ?full ?rooted ?occmode ~ptn subject =
       (pf_find_occurence ?full ?rooted pt ~occmode ~ptn subject, occmode)
   | None ->
       pf_find_occurence_lazy ?full ?rooted pt ~ptn subject
-
-(* -------------------------------------------------------------------- *)
-let pf_unify (pt : pt_env) ty1 ty2 =
-  let ue = EcUnify.UniEnv.copy pt.pte_ue in
-  EcUnify.unify (LDecl.toenv pt.pte_hy) ue ty1 ty2;
-  EcUnify.UniEnv.restore ~dst:pt.pte_ue ~src:ue
 
 (* -------------------------------------------------------------------- *)
 let rec pmsymbol_of_pform fp : pmsymbol option =
@@ -720,9 +741,13 @@ and check_pterm_oarg ?loc pe (x, xty) f arg =
          tc_pterm_apperror ?loc pe (AE_WrongArgKind (ak, `Form))
   end
 
-  | GTmem _ -> begin
+  | GTmem emt -> begin
       match dfl_arg_for_mem pe arg with
-      | PVAMemory arg -> (Fsubst.f_subst_mem x arg f, PAMemory arg)
+      | PVAMemory arg ->
+          if   EcMatching.MEV.mem arg `Mem !(pe.pte_ev)
+          then pe.pte_mt := Mid.add arg emt !(pe.pte_mt)
+          else check_mem_arg ?loc pe emt arg;
+          (Fsubst.f_subst_mem x arg f, PAMemory arg)
       | arg ->
          let ak = argkind_of_ptarg arg in
          tc_pterm_apperror ?loc pe (AE_WrongArgKind (ak, `Mem))

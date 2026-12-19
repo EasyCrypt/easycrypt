@@ -16,6 +16,7 @@ type apperror =
   | AE_NotFunctional
   | AE_InvalidArgForm     of invalid_arg_form
   | AE_InvalidArgMod      of EcTyping.tymod_cnv_failure
+  | AE_InvalidArgMem      of (EcMemory.memory * EcSymbols.symbol)
   | AE_InvalidArgProof    of (form * form)
   | AE_InvalidArgModRestr of EcTyping.restriction_error
 
@@ -36,6 +37,8 @@ type pt_env = {
   pte_ue : EcUnify.unienv;   (* unification env. *)
   pte_ev : mevmap ref;       (* metavar env. *)
   pte_lc : EcEnv.simplify_context; (* proof-local simplify context *)
+  pte_mt : EcMemory.memtype EcIdent.Mid.t ref;
+                             (* expected types of the memory metavars *)
 }
 
 type pt_ev = {

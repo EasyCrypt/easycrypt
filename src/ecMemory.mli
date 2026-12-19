@@ -13,6 +13,7 @@ type memtype = EcAst.memtype
 
 val mt_equal_gen : (ty -> ty -> bool) -> memtype -> memtype -> bool
 val mt_equal    : memtype -> memtype -> bool
+val mt_incl_gen : (ty -> ty -> bool) -> memtype -> memtype -> symbol option
 val mt_fv       : memtype -> int EcIdent.Mid.t
 
 val mt_iter_ty : (ty -> unit) -> memtype -> unit
