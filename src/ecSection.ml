@@ -953,6 +953,10 @@ let form_idx_fv (f : form) : int Mid.t =
      | Fquant (_, d, _) ->
        List.iter (fun (_, gty) ->
          match gty with GTty ty -> acc := ty_idx_fv !acc ty | _ -> ()) d
+     | Flet (lp, _, _) ->
+       acc := lp_idx_fv !acc lp
+     | Fmatch (_, _, ty) ->
+       acc := ty_idx_fv !acc ty
      | _ -> ());
     EcFol.f_iter aux f
   in aux f; !acc
@@ -970,6 +974,31 @@ let opfix_idx_fv (opfix : opfix) : int Mid.t =
     | OPB_Branch p ->
       Parray.fold_left (fun fv ob -> fv_branches fv ob.opb_sub) fv p in
   fv_branches fv opfix.opf_branches
+
+(* Free index variables of a notation. *)
+let notation_idx_fv (nott : notation) : int Mid.t =
+  let fv = expr_idx_fv (ty_idx_fv Mid.empty nott.ont_resty) nott.ont_body in
+  List.fold_left (fun fv (_, ty) -> ty_idx_fv fv ty) fv nott.ont_args
+
+(* Free index variables of the body of a predicate. *)
+let pr_body_idx_fv (body : prbody) : int Mid.t =
+  match body with
+  | PR_Plain f -> form_idx_fv f
+  | PR_Ind pri ->
+    let fv =
+      List.fold_left (fun fv (_, ty) -> ty_idx_fv fv ty) Mid.empty pri.pri_args in
+    List.fold_left (fun fv ctor ->
+        let fv1 =
+          List.fold_left
+            (fun fv f -> EcIdent.fv_union fv (form_idx_fv f))
+            Mid.empty ctor.prc_spec in
+        let fv1 =
+          List.fold_left (fun fv (id, gty) ->
+              let fv = Mid.remove id fv in
+              match gty with GTty ty -> ty_idx_fv fv ty | _ -> fv)
+            fv1 ctor.prc_bds in
+        EcIdent.fv_union fv fv1)
+      fv pri.pri_ctors
 
 let rec generalize_extra_args binds fv =
   match binds with
@@ -996,6 +1025,43 @@ let rec generalize_extra_forall ~imply binds f =
     let f = generalize_extra_forall ~imply binds f in
     if imply then f_imp f1 f else f
 
+(* The first of [idxs] that occurs in [fv]. *)
+let first_idx (idxs : EcIdent.t list) (fv : int Mid.t) =
+  List.find_opt (fun id -> Mid.mem id fv) idxs
+
+(* Rename the index parameters [iparams] of an operator, a lemma or a
+   type that clash, by name, with the declared indices [extra] it gets
+   (index variables are referred to by name, and two parameters with the
+   same name are confusing).  Returns the renaming. *)
+let rename_iparams (extra : EcIdent.t list) (iparams : EcIdent.t list) =
+  let used s taken = List.exists (fun x -> EcIdent.name x = s) taken in
+  let clash = List.exists (fun x -> used (EcIdent.name x) extra) iparams in
+  if not clash then None else
+    let taken = ref (extra @ iparams) in
+    let rename x =
+      if not (used (EcIdent.name x) extra) then x else
+        let rec aux i =
+          let s = Printf.sprintf "%s%d" (EcIdent.name x) i in
+          if used s !taken then aux (i+1) else s in
+        let y = EcIdent.create (aux 0) in
+        taken := y :: !taken; y in
+    let iparams' = List.map rename iparams in
+    Some (EcSubst.add_idxvars EcSubst.empty iparams
+            (List.map (fun x -> TIVar x) iparams'), iparams')
+
+(* Rename, in a declaration, its own index parameters [ids] that clash
+   with the declared indices [extra] it gets.  [subst] applies a
+   substitution to the declaration whose own index parameters are
+   removed (the substitution functions freshen the parameters they
+   bind, keeping their names). *)
+let rename_own_idx
+  (extra : EcIdent.t list) (ids : EcIdent.t list)
+  (subst : EcSubst.subst -> EcIdent.t list -> 'a) (dfl : 'a) : 'a
+=
+  match rename_iparams extra ids with
+  | None -> dfl
+  | Some (s, ids) -> subst s ids
+
 let generalize_tydecl to_gen prefix (name, tydecl) =
   let path = pqname prefix name in
   match tydecl.tyd_loca with
@@ -1004,13 +1070,21 @@ let generalize_tydecl to_gen prefix (name, tydecl) =
     let tydecl = EcSubst.subst_tydecl to_gen.tg_subst tydecl in
     let fv = tydecl_fv tydecl in
     let extra = generalize_extra_ty to_gen fv in
+    let extra_i = generalize_extra_idx to_gen fv in
+    let tydecl =
+      rename_own_idx extra_i tydecl.tyd_params.idxvars (fun s ids ->
+        let noidx = { tydecl.tyd_params with idxvars = [] } in
+        let tyd = EcSubst.subst_tydecl s { tydecl with tyd_params = noidx } in
+        { tyd with tyd_params = { tyd.tyd_params with idxvars = ids } })
+        tydecl in
     let tyd_params : ty_params =
-      { idxvars = tydecl.tyd_params.idxvars;
+      { idxvars = extra_i @ tydecl.tyd_params.idxvars;
         tyvars  = extra @ tydecl.tyd_params.tyvars; } in
     let args = List.map tvar tyd_params.tyvars in
     let params = tydecl.tyd_params.tyvars in
     let idxparams = tydecl.tyd_params.idxvars in
-    let tosubst = (idxparams, params, tconstr ~tyargs:args path) in
+    let indices = List.map (fun x -> TIVar x) tyd_params.idxvars in
+    let tosubst = (idxparams, params, tconstr ~indices ~tyargs:args path) in
     let tg_subst, tyd_type =
       match tydecl.tyd_type with
       | Concrete _ | Abstract ->
@@ -1022,12 +1096,12 @@ let generalize_tydecl to_gen prefix (name, tydecl) =
         let tg_subst = EcSubst.add_tydef tg_subst path tosubst in
         let rsubst   = ref subst in
         let rtg_subst = ref tg_subst in
-        let tin = tconstr ~tyargs:args path in
+        let tin = tconstr ~indices ~tyargs:args path in
         let add_op (s, ty) =
           let p = pqname prefix s in
-          let tosubst = params, e_op p ~tyargs:args (tfun tin ty) in
-          rsubst := EcSubst.add_opdef !rsubst p tosubst;
-          rtg_subst := EcSubst.add_opdef !rtg_subst p tosubst;
+          let tosubst = params, e_op p ~indices ~tyargs:args (tfun tin ty) in
+          rsubst := EcSubst.add_opdef ~idxs:idxparams !rsubst p tosubst;
+          rtg_subst := EcSubst.add_opdef ~idxs:idxparams !rtg_subst p tosubst;
           s, ty
         in
         let prs = List.map add_op prs in
@@ -1041,14 +1115,14 @@ let generalize_tydecl to_gen prefix (name, tydecl) =
         let subst_ty = EcSubst.subst_ty subst in
         let rsubst   = ref subst in
         let rtg_subst = ref tg_subst in
-        let tout = tconstr ~tyargs:args path in
+        let tout = tconstr ~indices ~tyargs:args path in
         let add_op (s,tys) =
           let tys = List.map subst_ty tys in
           let p = pqname prefix s in
           let pty = toarrow tys tout in
-          let tosubst = params, e_op p ~tyargs:args pty in
-          rsubst := EcSubst.add_opdef !rsubst p tosubst;
-          rtg_subst := EcSubst.add_opdef !rtg_subst p tosubst ;
+          let tosubst = params, e_op p ~indices ~tyargs:args pty in
+          rsubst := EcSubst.add_opdef ~idxs:idxparams !rsubst p tosubst;
+          rtg_subst := EcSubst.add_opdef ~idxs:idxparams !rtg_subst p tosubst ;
           s, tys in
         let tydt_ctors   = List.map add_op dt.tydt_ctors in
         let tydt_schelim = EcSubst.subst_form !rsubst dt.tydt_schelim in
@@ -1069,6 +1143,12 @@ let generalize_tydecl to_gen prefix (name, tydecl) =
     let to_gen = add_declared_ty to_gen path tydecl in
     to_gen, None
 
+let rename_op (extra : EcIdent.t list) (op : operator) =
+  rename_own_idx extra op.op_tparams.idxvars (fun s ids ->
+    let noidx = { op.op_tparams with idxvars = [] } in
+    let op = EcSubst.subst_op s { op with op_tparams = noidx } in
+    { op with op_tparams = { op.op_tparams with idxvars = ids } }) op
+
 let generalize_opdecl to_gen prefix (name, operator) =
   let path = pqname prefix name in
   match operator.op_loca with
@@ -1080,8 +1160,11 @@ let generalize_opdecl to_gen prefix (name, operator) =
       | OB_oper None ->
         let fv = ty_fv_and_tvar operator.op_ty in
         let extra = generalize_extra_ty to_gen fv in
+        let extra_i =
+          generalize_extra_idx to_gen (ty_idx_fv Mid.empty operator.op_ty) in
+        let operator = rename_op extra_i operator in
         let tparams : ty_params =
-          { idxvars = operator.op_tparams.idxvars;
+          { idxvars = extra_i @ operator.op_tparams.idxvars;
             tyvars  = extra @ operator.op_tparams.tyvars; } in
         let opty = operator.op_ty in
         let args = List.map tvar tparams.tyvars in
@@ -1095,8 +1178,11 @@ let generalize_opdecl to_gen prefix (name, operator) =
       | OB_pred None ->
         let fv = ty_fv_and_tvar operator.op_ty in
         let extra = generalize_extra_ty to_gen fv in
+        let extra_i =
+          generalize_extra_idx to_gen (ty_idx_fv Mid.empty operator.op_ty) in
+        let operator = rename_op extra_i operator in
         let tparams : ty_params =
-          { idxvars = operator.op_tparams.idxvars;
+          { idxvars = extra_i @ operator.op_tparams.idxvars;
             tyvars  = extra @ operator.op_tparams.tyvars; } in
         let opty = operator.op_ty in
         let args = List.map tvar tparams.tyvars in
@@ -1118,6 +1204,11 @@ let generalize_opdecl to_gen prefix (name, operator) =
              | _ -> Mid.empty)
             operator.op_ty in
         let extra_i = generalize_extra_idx to_gen idxfv in
+        let operator = rename_op extra_i operator in
+        let body =
+          match operator.op_kind with
+          | OB_oper (Some body) -> body
+          | _ -> assert false in
         let tparams : ty_params =
           { idxvars = extra_i @ operator.op_tparams.idxvars;
             tyvars  = extra_t @ operator.op_tparams.tyvars; } in
@@ -1162,8 +1253,15 @@ let generalize_opdecl to_gen prefix (name, operator) =
       | OB_pred (Some body) ->
         let fv = pr_body_fv body operator.op_ty in
         let extra_t = generalize_extra_ty to_gen fv in
+        let idxfv = ty_idx_fv (pr_body_idx_fv body) operator.op_ty in
+        let extra_i = generalize_extra_idx to_gen idxfv in
+        let operator = rename_op extra_i operator in
+        let body =
+          match operator.op_kind with
+          | OB_pred (Some body) -> body
+          | _ -> assert false in
         let op_tparams : ty_params =
-          { idxvars = operator.op_tparams.idxvars;
+          { idxvars = extra_i @ operator.op_tparams.idxvars;
             tyvars  = extra_t @ operator.op_tparams.tyvars; } in
         let extra_a = generalize_extra_args to_gen.tg_binds fv in
         let op_ty   = toarrow (List.map snd extra_a) operator.op_ty in
@@ -1195,10 +1293,30 @@ let generalize_opdecl to_gen prefix (name, operator) =
         tg_subst, operator
 
       | OB_nott nott ->
+        (* A notation is generalized over the declared indices that occur
+           in its types and indices: they are instantiated by unification
+           at its use sites, where it is expanded.  An index used as an
+           integer has no counterpart there: it is rejected. *)
+        let rec int_locals acc e =
+          match e.e_node with
+          | Elocal x -> Mid.add x 1 acc
+          | _ -> e_fold int_locals acc e in
+        first_idx to_gen.tg_params.idxvars (int_locals Mid.empty nott.ont_body)
+        |> oiter (fun x ->
+          hierror "the abbreviation %s cannot use the declared index %s \
+                   as an integer" name (EcIdent.name x));
+        let extra_i =
+          generalize_extra_idx to_gen
+            (ty_idx_fv (notation_idx_fv nott) operator.op_ty) in
+        let operator = rename_op extra_i operator in
+        let nott =
+          match operator.op_kind with
+          | OB_nott nott -> nott
+          | _ -> assert false in
         let fv = notation_fv nott in
         let extra_t = generalize_extra_ty to_gen fv in
         let op_tparams : ty_params =
-          { idxvars = operator.op_tparams.idxvars;
+          { idxvars = extra_i @ operator.op_tparams.idxvars;
             tyvars  = extra_t @ operator.op_tparams.tyvars; } in
         let extra_a = generalize_extra_args to_gen.tg_binds fv in
         let op_ty   = toarrow (List.map snd extra_a) operator.op_ty in
@@ -1235,6 +1353,13 @@ let generalize_axiom to_gen prefix (name, ax) =
     in
     let extra_t = generalize_extra_ty to_gen (fv_and_tvar_f ax_spec) in
     let extra_i = generalize_extra_idx to_gen (form_idx_fv ax_spec) in
+    let ax, ax_spec =
+      rename_own_idx extra_i ax.ax_tparams.idxvars (fun s ids ->
+        let noidx = { ax.ax_tparams with idxvars = [] } in
+        let ax = EcSubst.subst_ax s { ax with ax_tparams = noidx; ax_spec } in
+        ({ ax with ax_tparams = { ax.ax_tparams with idxvars = ids } },
+         ax.ax_spec))
+        (ax, ax_spec) in
     let ax_tparams : ty_params =
       { idxvars = extra_i @ ax.ax_tparams.idxvars;
         tyvars  = extra_t @ ax.ax_tparams.tyvars; } in
@@ -1368,7 +1493,7 @@ let generalize_instance to_gen (ty,tci, lc) =
     let idxfv = ty_idx_fv Mid.empty (snd ty) in
     let extra_i = generalize_extra_idx to_gen idxfv in
     let params = fst ty in
-    let ty = ({ params with idxvars = params.idxvars @ extra_i }, snd ty) in
+    let ty = ({ params with idxvars = extra_i @ params.idxvars }, snd ty) in
     to_gen, Some (Th_instance (ty,tci,lc))
 
 let generalize_baserw to_gen prefix (s,lc) =

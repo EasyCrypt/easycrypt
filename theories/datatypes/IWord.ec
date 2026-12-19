@@ -299,7 +299,9 @@ end section IWordRing.
 section IWordNum.
 declare index {n}.
 
-abbrev modulus = 2 ^ n.
+(* Local: an abbreviation cannot use a declared index as an integer
+   outside the section (it has no index parameter to bind it). *)
+local abbrev modulus = 2 ^ n.
 
 op w2bits (w : word<:n>) : bool list = ofarr (ofword w).
 op bits2w (s : bool list) : word<:n> = mkword (mkarr s).
@@ -444,8 +446,8 @@ proof. by rewrite -(to_uintK onew) to_uint_onew. qed.
 (* Signed interpretation.  The signed range needs a positive width, so
    the range/msb lemmas carry a [0 < n] hypothesis (vacuous at [word<:0>],
    the one-element word). *)
-abbrev min_sint = - 2 ^ (n - 1).
-abbrev max_sint =   2 ^ (n - 1) - 1.
+local abbrev min_sint = - 2 ^ (n - 1).
+local abbrev max_sint =   2 ^ (n - 1) - 1.
 
 op smod (i : int) : int = if 2 ^ (n - 1) <= i then i - modulus else i.
 op to_sint (w : word<:n>) : int = smod (to_uint w).
