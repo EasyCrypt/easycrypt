@@ -1591,7 +1591,9 @@ let rec conv ri env f1 f2 stk =
     conv ri env f1' f2' (zproj i1 f1.f_ty stk)
 
   | Fpvar(pv1, m1), Fpvar(pv2, m2)
-      when EcEnv.NormMp.pv_equal env pv1 pv2 && EcMemory.mem_equal m1 m2 ->
+      when EcEnv.NormMp.pv_equal env pv1 pv2
+        && EcMemory.mem_equal m1 m2
+        && EqTest_i.for_type env f1.f_ty f2.f_ty ->
       conv_next ri env f1 stk
 
   | Fglob (m1, mem1), Fglob (m2, mem2)
