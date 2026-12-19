@@ -121,6 +121,16 @@ module PPEnv = struct
             (true, fun i -> gen i)
       in
 
+      (* [id] itself is bound in the environment under its name (e.g. a
+         section-declared index, which is also an index variable of the
+         goals of the section): its name does not clash with itself. *)
+      let force =
+        force || (
+             not (Ssym.mem (EcIdent.name id) ppe.ppe_inuse)
+          && match EcEnv.Var.lookup_local_opt (EcIdent.name id) ppe.ppe_env with
+             | Some (id', _) -> EcIdent.id_equal id id'
+             | None -> false) in
+
       let first = ref true in
       let name  = ref (EcIdent.name id) in
       let i     = ref 0 in
