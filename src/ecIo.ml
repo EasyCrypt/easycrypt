@@ -151,7 +151,7 @@ let drain (ecreader : ecreader) =
 
   let rec drain () =
     match lexer ecreader with
-    | (EcParser.FINAL _, _, _) -> ()
+    | (EcParser.FINAL _, _, _) | (EcParser.EOF, _, _) -> ()
     | _ | exception EcLexer.LexicalError _ -> drain ()
   in
     if not ecreader.ecr_atstart then
