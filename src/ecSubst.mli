@@ -26,8 +26,10 @@ val is_empty : subst -> bool
 val add_module   : subst -> EcIdent.t -> mpath -> subst
 val add_path     : subst -> src:path -> dst:path -> subst
 val add_tydef    : subst -> path -> (EcIdent.t list * EcIdent.t list * ty) -> subst
-val add_opdef    : subst -> path -> (EcIdent.t list * expr) -> subst
-val add_pddef    : subst -> path -> (EcIdent.t list * form) -> subst
+(* [idxs]: the index parameters of the operator, bound to the indices of
+   the use sites. *)
+val add_opdef    : ?idxs:EcIdent.t list -> subst -> path -> (EcIdent.t list * expr) -> subst
+val add_pddef    : ?idxs:EcIdent.t list -> subst -> path -> (EcIdent.t list * form) -> subst
 (* Re-root references to the concrete module expression [src] (possibly
    applied, possibly a sub-module) onto [dst].  References to an
    enclosing module's state, to sibling sub-modules, and to other
@@ -36,6 +38,8 @@ val add_moddef   : subst -> src:mpath -> dst:mpath -> subst
 val add_memory   : subst -> EcIdent.t -> EcIdent.t -> subst
 
 val add_flocal : subst -> EcIdent.t -> form -> subst
+val add_idxvar  : subst -> EcIdent.t -> tindex -> subst
+val add_idxvars : subst -> EcIdent.t list -> tindex list -> subst
 val add_elocals : subst -> EcIdent.t list -> expr list -> subst
 val rename_flocal : subst -> EcIdent.t -> EcIdent.t -> ty -> subst
 
