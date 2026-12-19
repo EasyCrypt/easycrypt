@@ -896,6 +896,52 @@ let rec ty_idx_fv acc (ty : ty) =
   | Ttuple ts -> List.fold_left ty_idx_fv acc ts
   | Tvar _ | Tunivar _ | Tglob _ -> acc
 
+let lp_idx_fv acc (lp : lpattern) =
+  match lp with
+  | LSymbol (_, ty) -> ty_idx_fv acc ty
+  | LTuple xs -> List.fold_left (fun acc (_, ty) -> ty_idx_fv acc ty) acc xs
+  | LRecord (_, xs) -> List.fold_left (fun acc (_, ty) -> ty_idx_fv acc ty) acc xs
+
+(* Free index variables of an expression, including the ones that only
+   occur in the types of its binders ([e_fv] does not see them, e.g. in
+   [exists (x : int array<:n>), true]). *)
+let rec expr_idx_fv acc (e : expr) =
+  let acc = EcIdent.fv_union acc e.e_fv in
+  let acc =
+    match e.e_node with
+    | Equant (_, bds, _) ->
+      List.fold_left (fun acc (_, ty) -> ty_idx_fv acc ty) acc bds
+    | Elet (lp, _, _) -> lp_idx_fv acc lp
+    | Ematch (_, _, ty) -> ty_idx_fv acc ty
+    | _ -> acc in
+  e_fold expr_idx_fv acc e
+
+let lv_idx_fv acc (lv : lvalue) =
+  match lv with
+  | LvVar (_, ty) -> ty_idx_fv acc ty
+  | LvTuple xs -> List.fold_left (fun acc (_, ty) -> ty_idx_fv acc ty) acc xs
+
+(* Free index variables of a statement (see [expr_idx_fv]). *)
+let rec stmt_idx_fv acc (s : stmt) =
+  List.fold_left instr_idx_fv (EcIdent.fv_union acc s.s_fv) s.s_node
+
+and instr_idx_fv acc (i : instr) =
+  let acc = EcIdent.fv_union acc i.i_fv in
+  match i.i_node with
+  | Sasgn (lv, e) | Srnd (lv, e) -> expr_idx_fv (lv_idx_fv acc lv) e
+  | Scall (lv, _, es) ->
+    let acc = ofold (fun lv acc -> lv_idx_fv acc lv) acc lv in
+    List.fold_left expr_idx_fv acc es
+  | Sif (e, s1, s2) -> stmt_idx_fv (stmt_idx_fv (expr_idx_fv acc e) s1) s2
+  | Swhile (e, s) -> stmt_idx_fv (expr_idx_fv acc e) s
+  | Smatch (e, bs) ->
+    List.fold_left (fun acc (bds, s) ->
+        let acc = List.fold_left (fun acc (_, ty) -> ty_idx_fv acc ty) acc bds in
+        stmt_idx_fv acc s)
+      (expr_idx_fv acc e) bs
+  | Sraise e -> expr_idx_fv acc e
+  | Sabstract _ -> acc
+
 let form_idx_fv (f : form) : int Mid.t =
   let acc = ref f.f_fv in
   let rec aux f =
@@ -1175,11 +1221,63 @@ let generalize_axiom to_gen prefix (name, ax) =
       { to_gen with tg_binds = add_imp to_gen.tg_binds ax.ax_spec } in
     to_gen, None
 
-let generalize_modtype to_gen (name, ms) =
+(* A section-declared index is generalized, on section close, as an
+   [{n}] binder of the operators and lemmas that use it.  Module types
+   and modules have no index binder: a non-local one that mentions a
+   declared index would keep it free once the section is closed.
+
+   The check is done twice.  At declaration, on the free variables of
+   the module (type), for an error at the right location.  On section
+   close, once the generalized operators have been substituted, for the
+   dependencies that go through an operator: [op c = n] becomes
+   [op c {n}] and a use of [c] becomes [c[:n]]. *)
+let check_declared_idx env (idxs : EcIdent.t list) who (fv : int Mid.t) =
+  let doit id =
+    if Mid.mem id fv then
+      hierror "%a cannot depend on the declared index %s"
+        (pp_cbarg env) who (EcIdent.name id)
+  in List.iter doit idxs
+
+let funsig_fv (fv : int Mid.t) (fs : funsig) =
+  let fv = EcIdent.fv_union fv fs.fs_arg.ty_fv in
+  let fv = EcIdent.fv_union fv fs.fs_ret.ty_fv in
+  List.fold_left
+    (fun fv x -> EcIdent.fv_union fv x.ov_type.ty_fv)
+    fv fs.fs_anames
+
+let modsig_fv (ms : module_sig) =
+  List.fold_left
+    (fun fv (Tys_function fs) -> funsig_fv fv fs)
+    Mid.empty ms.mis_body
+
+let rec module_fv (fv : int Mid.t) (me : module_expr) =
+  match me.me_body with
+  | ME_Alias _ | ME_Decl _ -> fv
+  | ME_Structure st -> List.fold_left mstruct1_fv fv st.ms_body
+
+and mstruct1_fv (fv : int Mid.t) (item : module_item) =
+  match item with
+  | MI_Module   me -> module_fv fv me
+  | MI_Variable x  -> EcIdent.fv_union fv x.v_type.ty_fv
+  | MI_Function f  ->
+    let fv = funsig_fv fv f.f_sig in
+    match f.f_def with
+    | FBalias _ | FBabs _ -> fv
+    | FBdef def ->
+      let fv =
+        List.fold_left
+          (fun fv x -> EcIdent.fv_union fv x.v_type.ty_fv)
+          fv def.f_locals in
+      let fv = stmt_idx_fv fv def.f_body in
+      ofold (fun e fv -> expr_idx_fv fv e) fv def.f_ret
+
+let generalize_modtype to_gen prefix (name, ms) =
   match ms.tms_loca with
   | `Local -> to_gen, None
   | `Global ->
     let ms = EcSubst.subst_top_modsig to_gen.tg_subst ms in
+    check_declared_idx to_gen.tg_env.sc_env to_gen.tg_params.idxvars
+      (`ModuleType (EcPath.pqname prefix name)) (modsig_fv ms.tms_sig);
     to_gen, Some (Th_modtype (name, ms))
 
 let generalize_module to_gen prefix me =
@@ -1188,6 +1286,11 @@ let generalize_module to_gen prefix me =
 
   | `Global -> begin
     let me = EcSubst.subst_top_module to_gen.tg_subst me in
+
+    check_declared_idx to_gen.tg_env.sc_env to_gen.tg_params.idxvars
+      (`Module (EcPath.mpath_crt
+                  (EcPath.pqname prefix me.tme_expr.me_name) [] None))
+      (module_fv Mid.empty me.tme_expr);
 
     match me.tme_expr.me_body with
     | ME_Alias (_, mp) -> begin
@@ -1494,8 +1597,11 @@ let check_modtype scenv prefix name ms =
   match ms.tms_loca with
   | `Local -> check_section scenv from
   | `Global ->
-    if scenv.sc_insec then
-      on_modsig (aenv_of scenv (cb scenv from cd_glob)) ms.tms_sig
+    if scenv.sc_insec then begin
+      on_modsig (aenv_of scenv (cb scenv from cd_glob)) ms.tms_sig;
+      check_declared_idx scenv.sc_env
+        (EcEnv.declared_indices scenv.sc_env) (snd from) (modsig_fv ms.tms_sig)
+    end
 
 
 let check_module scenv prefix tme =
@@ -1516,7 +1622,9 @@ let check_module scenv prefix tme =
           d_modty = [`Global];
           d_tc    = [`Global];
         } in
-      on_module (aenv_of scenv (cb scenv from cd)) me
+      on_module (aenv_of scenv (cb scenv from cd)) me;
+      check_declared_idx scenv.sc_env
+        (EcEnv.declared_indices scenv.sc_env) (snd from) (module_fv Mid.empty me)
     end
   | `Declare -> (* Should be SC_decl_mod ... *)
     assert false
@@ -1649,7 +1757,7 @@ let rec generalize_th_item (to_gen : to_gen) (prefix : path) (th_item : theory_i
     | Th_type tydecl     -> generalize_tydecl to_gen prefix tydecl
     | Th_operator opdecl -> generalize_opdecl to_gen prefix opdecl
     | Th_axiom  ax       -> generalize_axiom  to_gen prefix ax
-    | Th_modtype ms      -> generalize_modtype to_gen ms
+    | Th_modtype ms      -> generalize_modtype to_gen prefix ms
     | Th_module me       -> generalize_module  to_gen prefix me
     | Th_theory th       -> (generalize_ctheory to_gen prefix th, None)
     | Th_export (p,lc)   -> generalize_export to_gen (p,lc)
