@@ -994,6 +994,11 @@ end = struct
         "invalid argument (incompatible module type):"
         (TypingError.pp_cnv_failure (LDecl.toenv hyps)) cnv_failure
 
+    | AE_InvalidArgMem (m, x) ->
+      let ppe = EcPrinting.PPEnv.ofenv (LDecl.toenv hyps) in
+      msg "the memory `&%a' does not declare the variable `%s' %s"
+        (EcPrinting.pp_mem ppe) m x "with the expected type"
+
     | AE_InvalidArgProof (src, dst) ->
        let ppe = EcPrinting.PPEnv.ofenv (LDecl.toenv hyps) in
        let sb  = EcMatching.CPTEnv (EcMatching.MEV.assubst ue ev (LDecl.toenv hyps)) in

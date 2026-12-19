@@ -34,6 +34,41 @@ let mt_equal_gen = EcAst.mt_equal_gen
 
 let mt_equal = EcAst.mt_equal
 
+(* -------------------------------------------------------------------- *)
+(* [mt_incl_gen ty_equal mt1 mt2] checks that a memory of type [mt2]    *)
+(* can be used where a memory of type [mt1] is expected: every local    *)
+(* variable of [mt1] is a local variable of [mt2], of the same type.    *)
+(* A memory type with an [arg] variable (the pre-memory of a procedure) *)
+(* only includes itself: its parameters are read through [arg].         *)
+(* Returns the first local variable of [mt1] that is missing, if any.   *)
+let mt_incl_gen ty_equal (Lmt_concrete mt1) (Lmt_concrete mt2) =
+  match mt1, mt2 with
+  | None, _ -> None
+
+  | Some lmt1, _ when lmt1.lmt_name <> None ->
+    let ov_equal v1 v2 =
+      v1.ov_name = v2.ov_name && ty_equal v1.ov_type v2.ov_type in
+    let same =
+      match mt2 with
+      | Some lmt2 ->
+           lmt1.lmt_name = lmt2.lmt_name
+        && List.all2 ov_equal lmt1.lmt_decl lmt2.lmt_decl
+      | None -> false
+    in if same then None else lmt1.lmt_name
+
+  | Some lmt1, _ ->
+    let bound x ty1 =
+      match mt2 with
+      | Some { lmt_name = None; lmt_proj } -> begin
+          match Msym.find_opt x lmt_proj with
+          | Some (_, ty2) -> ty_equal ty1 ty2
+          | None -> false
+        end
+      | _ -> false in
+    Msym.bindings lmt1.lmt_proj
+    |> List.find_opt (fun (x, (_, ty1)) -> not (bound x ty1))
+    |> omap fst
+
 let mt_iter_ty f (Lmt_concrete mt) =
   oiter (fun lmt -> List.iter (fun v -> f v.ov_type) lmt.lmt_decl) mt
 

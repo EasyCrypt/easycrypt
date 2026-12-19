@@ -197,7 +197,14 @@ module LowApply = struct
               raise InvalidProofTerm;
             (Fsubst.f_bind_local sbt x arg, f)
 
-        | GTmem _, PAMemory m ->
+        | GTmem emt, PAMemory m ->
+            let mt =
+              match EcEnv.Memory.byid m env with
+              | Some (_, mt) -> mt
+              | None -> raise InvalidProofTerm in
+            let ty_equal = EcReduction.EqTest.for_type env in
+            if EcMemory.mt_incl_gen ty_equal emt mt <> None then
+              raise InvalidProofTerm;
             (Fsubst.f_bind_mem sbt x m, f)
 
         | GTmodty emt, PAModule (mp, mt) -> begin
