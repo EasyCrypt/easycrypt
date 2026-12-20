@@ -110,20 +110,11 @@ let non_positive' (s : EcIdent.ident) ctx = raise (NonPositive [(s.id_symb, ctx)
 
 (** Strict positivity enforces the following, for every variant of the datatype p:
     - for each subterm (a → b), p ∉ fv(a);
-    - inductive occurences a₁ a₂ .. aₙ p are such that ∀i. p ∉ fv(aᵢ)
+    - inductive occurences a₁ a₂ .. aₙ p are such that aᵢ is the i-th type
+      parameter of p (regularity), hence ∀i. p ∉ fv(aᵢ)
 
     Crucially, this has to be checked whenever p occurs in an instance of
-    another type constructor.
-
-    FIXME: The current implementation prohibits the use of a type which changes
-    its type arguments like e.g.
-    {v
-      type ('a, 'b) t = [
-        | Elt of 'a
-        | Swap of ('b, 'a) t
-      ].
-    v}
-    to be used in some places while defining another inductive type. *)
+    another type constructor. *)
 
 let rec occurs ?(normty = identity) p t =
   match (normty t).ty_node with
@@ -178,27 +169,28 @@ and check_positivity_ident fct p params ident ty =
       if EcTypes.var_mem ident from then non_positive' ident (NonPositiveOcc ty);
       check_positivity_ident fct p params ident to_
 
-(** Ensures all occurrences of path [p] are positive in type [ty] *)
-let rec check_positivity_path fct p ty =
+(** Ensures all occurrences of path [p] are positive in type [ty], and that
+    they are applied to the type parameters [params] of [p] (regularity) *)
+let rec check_positivity_path fct p params ty =
   match ty.ty_node with
   | Tglob _ | Tunivar _ | Tvar _ -> ()
-  | Ttuple tys -> List.iter (check_positivity_path fct p) tys
+  | Ttuple tys -> List.iter (check_positivity_path fct p params) tys
   | Tconstr (q, args) when EcPath.p_equal q p ->
-      if List.exists (occurs p) args.types then
-        non_positive p (NonPositiveOcc ty)
+      if not (ty_params_compat args.types params.tyvars) then
+        non_positive p (TypePositionRestriction ty)
   | Tconstr (q, args) ->
       let decl = fct q in
-      List.iter (check_positivity_path fct p) args.types;
+      List.iter (check_positivity_path fct p params) args.types;
       List.combine args.types decl.tyd_params.tyvars
       |> List.filter_map (fun (arg, ident) ->
              if occurs p arg then Some ident else None)
       |> List.iter (check_positivity_in_decl fct q decl)
   | Tfun (from, to_) ->
       if occurs p from then non_positive p (NonPositiveOcc ty);
-      check_positivity_path fct p to_
+      check_positivity_path fct p params to_
 
 let check_positivity fct dt =
-  let check ty () = check_positivity_path fct dt.dt_path ty
+  let check ty () = check_positivity_path fct dt.dt_path dt.dt_tparams ty
   and iter l f = List.iter f l in
   iter dt.dt_ctors @@ fun (name, argty) ->
   iter argty @@ fun ty ->

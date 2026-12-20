@@ -9,27 +9,20 @@ type 'a tree = [
   | Fun of (bool -> 'a tree)
 ].
 
-theory Bad.
-type ('a, 'b) permlist = [
- | N of ('a -> 'b) (* Aaaaah *)
+(* Non-regular datatypes are rejected *)
+fail type ('a, 'b) permlist = [
+ | N
  | C of 'a & ('a, 'b) permlist
- | P of ('b, 'a) permlist
+ | P of ('b, 'a) permlist list
 ].
 
-fail type posrej = [ A | B of (bool, posrej) permlist ].
-end Bad.
-
-theory Good.
 type ('a, 'b) permlist = [
- | N (* No problem *)
+ | N of ('a -> 'b)
  | C of 'a & ('a, 'b) permlist
- | P of ('b, 'a) permlist list (* For the sake of nesting in a list *)
 ].
 
-(* this type fails because of the same limitation,
-   even though it is in fact strictly positive. *)
-fail type posrej = [ A | B of (bool, posrej) permlist ].
-end Good.
+fail type posrej = [ A | B of (posrej, bool) permlist ].
+type posacc = [ A | B of (bool, posacc) permlist ].
 
 type ('a, 'b) arr = 'a -> 'b.
 type ('a, 'b) orr = ('a, 'b) arr.
