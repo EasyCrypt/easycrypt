@@ -497,7 +497,6 @@ val tindex_solve_for_univar :
 (* Reduce [ti] to a closed non-negative integer if possible (no free
    index variables and no leftover index univars). Used by the SMT
    pipeline to monomorphise indexed types. *)
-val tindex_to_int : tindex -> EcBigInt.zint option
 
 (* Canonical (normal) form of an index; [tindex_equal] on normal forms. *)
 val tindex_normalize : tindex -> tindex

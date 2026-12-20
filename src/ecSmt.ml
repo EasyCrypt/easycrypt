@@ -79,6 +79,18 @@ module Hlv = Hashtbl.Make(struct
 end)
 
 (* -------------------------------------------------------------------- *)
+module Hpi = Hashtbl.Make(struct
+  type t = EcPath.path * tindex list
+  let equal (p1, i1) (p2, i2) =
+    EcPath.p_equal p1 p2 && List.all2 tindex_equal i1 i2
+  let hash (p, i) =
+    List.fold_left (fun h ti -> Why3.Hashcons.combine h (tindex_hash ti))
+      (EcPath.p_hash p) i
+end)
+
+let norm_indices (tis : tindex list) = List.map tindex_normalize tis
+
+(* -------------------------------------------------------------------- *)
 type tenv = {
   (*---*) te_env        : EcEnv.env;
   mutable te_task       : WTask.task;
@@ -86,13 +98,18 @@ type tenv = {
   (*---*) te_known_w3   : w3_known_op Hp.t;
   (*---*) tk_known_w3   : (kpattern * w3_known_op) list;
   (*---*) te_ty         : w3ty Hp.t;
-  (* Per-index-position "width observer" symbols of an indexed family:
-     [size_k : ('a, ...) t -> int]. They make the erased index
-     recoverable at the term level for VALUES (operations already
-     thread theirs as leading int arguments), so quantifiers over
-     [t<:i>] can be relativized -- without the guards, an axiom stated
-     at one width would constrain the whole erased sort. *)
-  (*---*) te_size       : WTerm.lsymbol list Hp.t;
+  (* One Why3 sort per instance [t<:e>] of an abstract indexed type and
+     one symbol per instance [f<:e>] of an indexed operator, for each
+     normal form [e]. Erasing the indices is unsound: an axiom on
+     [t<:1>] would then also constrain [t<:2>]. *)
+  (*---*) te_tyi        : WTy.tysymbol Hpi.t;
+  (*---*) te_opi        : w3op Hpi.t;
+  (*---*) te_tyidx      : tindex list list Hp.t;
+  (*---*) te_opidx      : tindex list list Hp.t;
+  mutable te_ninst      : int;
+  (* Lemmas generic in indices occurring in index positions, with the
+     instances already emitted. *)
+  mutable te_pending    : (EcPath.path * axiom * tindex list list ref) list;
   (*---*) te_op         : w3op Hp.t;
   (*---*) te_lc         : w3op Hid.t;
   mutable te_lam        : WTerm.term Mta.t;
@@ -109,7 +126,12 @@ let empty_tenv env task (kwty, kw, kwk) =
     ty_known_w3   = kwty;
     tk_known_w3   = kwk;
     te_ty         = Hp.create 0;
-    te_size       = Hp.create 0;
+    te_tyi        = Hpi.create 0;
+    te_opi        = Hpi.create 0;
+    te_tyidx      = Hp.create 0;
+    te_opidx      = Hp.create 0;
+    te_ninst      = 0;
+    te_pending    = [];
     te_op         = Hp.create 0;
     te_lc         = Hid.create 0;
     te_lam        = Mta.empty;
@@ -415,6 +437,19 @@ let mk_tglob genv m =
     ty
 
 (* -------------------------------------------------------------------- *)
+let rec index_name (ti : tindex) =
+  match ti with
+  | TIVar x -> EcIdent.name x
+  | TIUnivar _ -> assert false
+  | TIConst k -> BI.to_string k
+  | TIAdd (a, b) -> Format.sprintf "%s_p_%s" (index_name a) (index_name b)
+  | TIMul (a, b) -> Format.sprintf "%s_x_%s" (index_name a) (index_name b)
+
+let add_instance genv tbl p idx =
+  Hp.replace tbl p (idx :: Hp.find_def tbl [] p);
+  genv.te_ninst <- genv.te_ninst + 1
+
+(* -------------------------------------------------------------------- *)
 (* Raised when a fragment of an EasyCrypt formula or type cannot be
    represented in the Why3 task. Caught by the SMT-call orchestration
    to skip the goal cleanly rather than crash. *)
@@ -430,12 +465,19 @@ let rec trans_ty ((genv, lenv) as env) ty =
 
   | Ttuple  ts-> wty_tuple genv (trans_tys env ts)
 
+  | Tconstr (p, tys) when not (List.is_empty tys.indices) -> begin
+      let tyd = EcEnv.Ty.by_path p genv.te_env in
+      match tyd.tyd_type with
+      | Abstract ->
+          let ts = trans_ptyi genv p (norm_indices tys.indices) in
+          WTy.ty_app ts (trans_tys env tys.types)
+      | Concrete _ ->
+          trans_ty env (EcEnv.ty_hnorm ty genv.te_env)
+      | Datatype _ | Record _ ->
+          raise CanNotTranslate
+    end
+
   | Tconstr (p, tys) ->
-      (* Indices are carried at the term level (as explicit int arguments
-         on the indexed operators), not at the sort level: [word<:n>] and
-         [word<:m>] share the single sort [word]. Sound because a
-         cross-width equation is ill-typed in EC and never reaches Why3,
-         while every width-dependent operator threads its index. *)
       WTy.ty_app (trans_pty genv p) (trans_tys env tys.types)
 
   | Tfun (t1, t2) ->
@@ -454,16 +496,26 @@ and trans_pty genv p =
       ts
     | None -> trans_tydecl genv (p, EcEnv.Ty.by_path p genv.te_env)
 
+and trans_ptyi genv p idx =
+  match Hpi.find_opt genv.te_tyi (p, idx) with
+  | Some ts -> ts
+  | None ->
+      let tyd = EcEnv.Ty.by_path p genv.te_env in
+      let _, tparams = lenv_of_tparams tyd.tyd_params in
+      let name =
+        String.concat "_" (EcPath.basename p :: List.map index_name idx) in
+      let ts = WTy.create_tysymbol (WIdent.id_fresh name) tparams WTy.NoDef in
+      genv.te_task <- WTask.add_ty_decl genv.te_task ts;
+      Hpi.add genv.te_tyi (p, idx) ts;
+      add_instance genv genv.te_tyidx p idx;
+      ts
+
 and trans_tydecl genv (p, tydecl) =
   let pid = preid_p p in
   let lenv, tparams = lenv_of_tparams tydecl.tyd_params in
 
-  (* Indexed datatypes/records have no sound erased encoding yet: a
-     width-erased constructor would conflate values across widths
-     (e.g. a nullary constructor at two widths), and the size axioms
-     would then be inconsistent. A sound encoding needs the indices
-     as constructor arguments; until then, degrade to the sound
-     CanNotTranslate paths instead of emitting ill-sorted Why3. *)
+  (* Indexed datatypes and records are not translated: they would need
+     one Why3 datatype per instance. *)
   (match tydecl.tyd_type with
    | Datatype _ | Record _
        when not (List.is_empty tydecl.tyd_params.idxvars) ->
@@ -533,66 +585,6 @@ and trans_tydecl genv (p, tydecl) =
   Hp.add genv.te_ty p ts;
   List.iter (fun (p, wop) -> Hp.add genv.te_op p wop) opts;
   ts
-
-(* -------------------------------------------------------------------- *)
-(* The width observers of an indexed family, one per index position,
-   declared on first use. Polymorphic in the family's type parameters,
-   like the erased sort itself. *)
-let size_syms (genv : tenv) (p : EcPath.path) : WTerm.lsymbol list =
-  match Hp.find_opt genv.te_size p with
-  | Some ls -> ls
-  | None ->
-      let tyd  = EcEnv.Ty.by_path p genv.te_env in
-      let syms =
-        match tyd.tyd_params.idxvars with
-        | [] -> []
-        | idxvars ->
-            let ts   = trans_pty genv p in
-            let self = WTy.ty_app ts (List.map WTy.ty_var ts.WTy.ts_args) in
-            List.mapi (fun k _ ->
-              let name = Format.sprintf "size%d_%s" k (EcPath.basename p) in
-              let ls   =
-                WTerm.create_lsymbol
-                  (WIdent.id_fresh name) [self] (Some WTy.ty_int) in
-              genv.te_task <-
-                WTask.add_decl genv.te_task (WDecl.create_param_decl ls);
-              ls)
-              idxvars
-      in
-      Hp.add genv.te_size p syms; syms
-
-(* -------------------------------------------------------------------- *)
-(* Does [ty] mention an indexed constructor anywhere? *)
-let rec ty_mentions_indexed (env : EcEnv.env) (ty : ty) : bool =
-  let ty = EcEnv.ty_hnorm ty env in
-  match ty.ty_node with
-  | Tconstr (_, ta) ->
-      not (List.is_empty ta.indices)
-      || List.exists (ty_mentions_indexed env) ta.types
-  | _ -> EcTypes.ty_sub_exists (ty_mentions_indexed env) ty
-
-(* [`Guard (p, ta)]: [ty] is an indexed constructor at its head with
-   index-free type arguments -- relativizable through the width
-   observers. [`None]: no indexed constructor anywhere. [`Punt]: an
-   indexed constructor occurs where the observers cannot see it (under
-   another constructor, a tuple, an arrow, or as a type argument of an
-   indexed head); the erased translation of a binder at such a type is
-   not meaning-preserving and the caller must fall back. *)
-let binder_index_status (env : EcEnv.env) (ty : ty) =
-  let ty = EcEnv.ty_hnorm ty env in
-  match ty.ty_node with
-  | Tconstr (p, ta) when not (List.is_empty ta.indices) ->
-      if List.exists (ty_mentions_indexed env) ta.types
-      then `Punt
-      else `Guard (p, ta)
-  | _ -> if ty_mentions_indexed env ty then `Punt else `None
-
-let tindex_closed (ti : tindex) : bool =
-  let rec go = function
-    | TIUnivar _          -> false
-    | TIVar _ | TIConst _ -> true
-    | TIAdd (a, b) | TIMul (a, b) -> go a && go b
-  in go ti
 
 (* -------------------------------------------------------------------- *)
 let trans_binding genv lenv (x, xty) =
@@ -665,18 +657,14 @@ let rec highorder_type targs tres =
 let apply_highorder f args =
   List.fold_left (fun f a -> WTerm.t_func_app f (Cast.force_bool a)) f args
 
-let apply_wop genv ?(idx = []) wop tys args =
+let apply_wop genv wop tys args =
   let (textra, targs, tres) = wop.w3op_ta tys in
-  (* Index arguments (concrete int terms) are prepended ahead of the
-     phantom type-dictionary witnesses and the value arguments, matching
-     the [widx @ textra @ wdom] order of the operator's Why3 symbol. *)
-  let idx_targs = List.map (fun t -> t.WTerm.t_ty) idx in
   let eargs =
-    idx @ List.map w_witness textra in
+    List.map w_witness textra in
   let arity = List.length targs in
   let nargs = List.length args in
 
-  let targs = idx_targs @ List.map some textra @ targs in
+  let targs = List.map some textra @ targs in
   if nargs = arity then Cast.app (w3op_fo wop) (eargs @ args) targs tres
   else if nargs < arity then
     let fty = highorder_type targs tres in
@@ -816,32 +804,10 @@ and trans_form ((genv, lenv) as env : tenv * lenv) (fp : form) =
     begin
       try
         let lenv, wbds = trans_bindings genv lenv bds in
-        (* Relativize binders at indexed types: [forall (x : t<:i>), P]
-           means "for x of width i", which the erased sort cannot say by
-           itself. Guards are exact (an equivalence, not an
-           approximation); inexpressible cases raise CanNotTranslate and
-           take the [trans_gen] fallback below. Lambdas assert nothing,
-           so they need no guard. *)
-        let guards =
-          match qt with
-          | Llambda -> []
-          | Lforall | Lexists ->
-              List.flatten
-                (List.map2 (binder_guards (genv, lenv)) bds wbds)
-        in
         let wbody = trans_form (genv,lenv) body in
-        let close mk join =
-          let wbody = Cast.force_prop wbody in
-          let wbody =
-            match guards with
-            | [] -> wbody
-            | g :: gs -> join (List.fold_left WTerm.t_and g gs) wbody
-          in
-          mk wbds [] wbody
-        in
         (match qt with
-        | Lforall -> close WTerm.t_forall_close WTerm.t_implies
-        | Lexists -> close WTerm.t_exists_close WTerm.t_and
+        | Lforall -> WTerm.t_forall_close wbds [] (Cast.force_prop wbody)
+        | Lexists -> WTerm.t_exists_close wbds [] (Cast.force_prop wbody)
         | Llambda -> trans_lambda genv wbds wbody)
       with CanNotTranslate -> trans_gen env fp
     end
@@ -883,31 +849,6 @@ and trans_form ((genv, lenv) as env : tenv * lenv) (fp : form) =
 
 and trans_form_b env f = Cast.force_bool (trans_form env f)
 
-(* The relativization guards of one quantifier binder: for a binder at
-   a head-indexed type, the equations [size_k x = i_k]. Raises
-   [CanNotTranslate] when an indexed constructor occurs where the width
-   observers cannot reach it, or when an index is not closed. *)
-and binder_guards ((genv, _) as env : tenv * lenv)
-  ((_, xty) : EcIdent.t * gty) (wv : WTerm.vsymbol) : WTerm.term list
-=
-  match xty with
-  | GTty ty -> begin
-      match binder_index_status genv.te_env ty with
-      | `None -> []
-      | `Punt -> raise CanNotTranslate
-      | `Guard (p, ta) ->
-          if not (List.for_all tindex_closed ta.indices) then
-            raise CanNotTranslate;
-          List.map2
-            (fun ls ti ->
-              let widx = trans_form env (EcCoreFol.f_of_tindex ti) in
-              WTerm.t_equ
-                (WTerm.t_app_infer ls [WTerm.t_var wv])
-                widx)
-            (size_syms genv p) ta.indices
-    end
-  | _ -> []
-
 (* -------------------------------------------------------------------- *)
 and trans_app  ((genv, lenv) as env : tenv * lenv) (f : form) args =
   match f.f_node with
@@ -915,18 +856,9 @@ and trans_app  ((genv, lenv) as env : tenv * lenv) (f : form) args =
       trans_fun env bds body args
 
   | Fop (p, ts) ->
-      let wop = trans_op genv p in
-      (* Each index becomes an explicit leading [int] argument. Reuse the
-         form translator on the index-as-int form so that idxvars resolve
-         through the same [te_lc]/[le_lv] machinery as any int local. *)
-      (* Forms reaching the translation are CLOSED (goal contexts and
-         environment axioms are univar-free by construction since the
-         closing-API consolidation); a residual index univar here is
-         an internal invariant violation and [f_of_tindex] asserts. *)
-      let widx =
-        List.map (fun ti -> trans_form env (EcCoreFol.f_of_tindex ti)) ts.indices in
+      let wop = trans_opi genv p (norm_indices ts.indices) in
       let tys = List.map (trans_ty (genv,lenv)) ts.types in
-      apply_wop genv ~idx:widx wop tys args
+      apply_wop genv wop tys args
 
   | Flocal x when Hid.mem genv.te_lc x ->
       apply_wop genv (Hid.find genv.te_lc x) [] args
@@ -1034,6 +966,11 @@ and trans_letbinding (genv, lenv) (lp, f1, f2) args =
 (* -------------------------------------------------------------------- *)
 and trans_op (genv:tenv) p =
   try Hp.find genv.te_op p with Not_found -> create_op ~body:true genv p
+
+and trans_opi (genv:tenv) p idx =
+  if List.is_empty idx then trans_op genv p else
+  try Hpi.find genv.te_opi (p, idx) with Not_found ->
+    create_op ~body:true ~idx genv p
 
 (* -------------------------------------------------------------------- *)
 and trans_lvar ((genv, _) as env) (x : string) (ty : ty) (m : WTerm.term) =
@@ -1254,19 +1191,25 @@ and trans_fix (genv, lenv) (wdom, o) =
   (vs @ eparams, body)
 
 (* -------------------------------------------------------------------- *)
-and create_op ?(body = false) (genv : tenv) p =
+and create_op ?(body = false) ?(idx = []) (genv : tenv) p =
   let op = EcEnv.Op.by_path p genv.te_env in
-  (* Indexed operators take their indices as explicit leading [int]
-     arguments (one per idxvar). Applications supply the concrete index
-     terms; the symbol itself is index-agnostic, so [zerow<:5>] and
-     [zerow<:n>] share the symbol [zerow : int -> word] applied at [5]
-     resp. [n]. Plain bodies are exported as standard definitions over
-     those index parameters (see below); matchfix bodies stay opaque. *)
-  let widx = List.map (fun _ -> WTy.ty_int) op.op_tparams.idxvars in
+  (* [idx] instantiates the indices in the type and body. *)
+  let fs =
+    if List.is_empty idx then None else
+    let fs =
+      EcCoreSubst.Fsubst.f_subst_init
+        ~idx:(List.fold_left2 (fun m id ti -> Mid.add id ti m)
+                Mid.empty op.op_tparams.idxvars idx) () in
+    Some (List.fold_left2
+            (fun fs id ti ->
+              EcCoreSubst.Fsubst.f_bind_local fs id (EcCoreFol.f_of_tindex ti))
+            fs op.op_tparams.idxvars idx) in
+  let subst_f f = ofold (fun fs f -> EcCoreSubst.Fsubst.f_subst fs f) f fs in
+  let op_ty = ofold (fun fs ty -> EcCoreSubst.ty_subst fs ty) op.op_ty fs in
   let lenv, wparams = lenv_of_tparams op.op_tparams in
-  let dom, codom = EcEnv.Ty.signature genv.te_env op.op_ty in
+  let dom, codom = EcEnv.Ty.signature genv.te_env op_ty in
   let textra =
-    List.filter (fun tv -> not (Mid.mem tv (EcTypes.Tvar.fv op.op_ty))) op.op_tparams.tyvars in
+    List.filter (fun tv -> not (Mid.mem tv (EcTypes.Tvar.fv op_ty))) op.op_tparams.tyvars in
   let textra =
     List.map (fun tv -> trans_ty (genv,lenv) (tvar tv)) textra in
   let wdom   = trans_tys (genv, lenv) dom in
@@ -1278,15 +1221,22 @@ and create_op ?(body = false) (genv : tenv) p =
   (* FIXME: this is a ack for constructor, when the constructor is
    * translated before its type. Should the same be done for some
    * other kinds of operators, like projections? *)
-  try Hp.find genv.te_op p with Not_found ->
+  try
+    if List.is_empty idx then Hp.find genv.te_op p
+    else Hpi.find genv.te_opi (p, idx)
+  with Not_found ->
 
   let known, ls =
     match Hp.find_opt genv.te_known_w3 p with
-    | Some (ls, th) ->
+    | Some (ls, th) when List.is_empty idx ->
       load_wtheory genv th; (true, ls)
 
-    | None ->
-        let ls = WTerm.create_lsymbol (preid_p p) (widx@textra@wdom) wcodom in
+    | _ ->
+        let pid =
+          if List.is_empty idx then preid_p p else
+          str_p (String.concat "_"
+                   (EcPath.tostring p :: List.map index_name idx)) in
+        let ls = WTerm.create_lsymbol pid (textra@wdom) wcodom in
         (false, ls)
   in
 
@@ -1295,41 +1245,26 @@ and create_op ?(body = false) (genv : tenv) p =
     let w3op_ho =
       if EcDecl.is_fix op then
         let ls, decl, decl_s =
-          mk_highorder_func name (widx@textra@wdom) wcodom (WTerm.t_app ls)
+          mk_highorder_func name (textra@wdom) wcodom (WTerm.t_app ls)
         in
           `HO_FIX (ls, decl, decl_s, ref false)
       else
-        `HO_TODO (name, widx@textra@wdom, wcodom) in
+        `HO_TODO (name, textra@wdom, wcodom) in
 
     { w3op_fo = `LDecl ls;
       w3op_ta = instantiate wparams ~textra wdom wcodom;
       w3op_ho = w3op_ho; }
   in
 
-  let register = OneShot.mk (fun () -> Hp.add genv.te_op p w3op) in
+  let register = OneShot.mk (fun () ->
+    if List.is_empty idx then Hp.add genv.te_op p w3op else begin
+      Hpi.add genv.te_opi (p, idx) w3op;
+      add_instance genv genv.te_opidx p idx
+    end) in
 
   if not known then begin
     let wextra = List.map (fun ty ->
                      WTerm.create_vsymbol (WIdent.id_fresh "_") ty) textra in
-
-    (* Definitions of indexed operators are STANDARD Why3 definitions:
-       one bound [int] variable per idxvar, prepended to the parameter
-       list (matching [ls]'s domain), and registered in [le_lv] so that
-       both the body's [Flocal n] occurrences and its index positions
-       (which translate through [f_of_tindex]) resolve to it.  A
-       definition is a conservative extension, so no [0 <= i] guard is
-       needed (unlike the axioms about opaque symbols below): the
-       intended model interprets the op at out-of-range indices by its
-       body.  Matchfix bodies stay opaque at indexed ops (indexed
-       datatypes are not exported); untranslatable bodies fall back to
-       an opaque declaration instead of punting the goal. *)
-    let widx_params, body_lenv =
-      let mk lenv (id : EcIdent.t) =
-        let vs = WTerm.create_vsymbol (preid id) WTy.ty_int in
-        ({ lenv with le_lv = Mid.add id vs lenv.le_lv }, vs)
-      in
-      let body_lenv, vs = List.map_fold mk lenv op.op_tparams.idxvars in
-      vs, body_lenv in
 
     let decl =
       let default () = WDecl.create_param_decl ls in
@@ -1341,14 +1276,14 @@ and create_op ?(body = false) (genv : tenv) p =
         | true, OB_oper (Some (OP_Plain body)) -> begin
             try
               let wparams, wbody =
-                trans_body (genv, body_lenv) wdom wcodom body in
+                trans_body (genv, lenv) wdom wcodom (subst_f body) in
               WDecl.create_logic_decl
-                [WDecl.make_ls_defn ls (widx_params@wextra@wparams) wbody]
-            with CanNotTranslate when not (List.is_empty widx) ->
+                [WDecl.make_ls_defn ls (wextra@wparams) wbody]
+            with CanNotTranslate when not (List.is_empty idx) ->
               default ()
           end
 
-        | true, OB_oper (Some (OP_Fix body)) when List.is_empty widx ->
+        | true, OB_oper (Some (OP_Fix body)) when List.is_empty idx ->
           OneShot.now register;
           let wparams, wbody = trans_fix (genv, lenv) (wdom, body) in
           let wbody = Cast.arg wbody ls.WTerm.ls_value in
@@ -1357,10 +1292,10 @@ and create_op ?(body = false) (genv : tenv) p =
         | true, OB_pred (Some (PR_Plain body)) -> begin
             try
               let wparams, wbody =
-                trans_body (genv, body_lenv) wdom None body in
+                trans_body (genv, lenv) wdom None (subst_f body) in
               WDecl.create_logic_decl
-                [WDecl.make_ls_defn ls (widx_params@wextra@wparams) wbody]
-            with CanNotTranslate when not (List.is_empty widx) ->
+                [WDecl.make_ls_defn ls (wextra@wparams) wbody]
+            with CanNotTranslate when not (List.is_empty idx) ->
               default ()
           end
 
@@ -1386,64 +1321,6 @@ and create_op ?(body = false) (genv : tenv) p =
         end
       | _ ->
           genv.te_task <- WTask.add_decl genv.te_task decl
-  end;
-
-  (* [f i>> x>> : t<:e(i)>]: record the result width,
-     [forall i>> x>>, 0 <= i => size_k (f i>> x>>) = e_k(i>>)]. Justified by
-     typing alone, so it holds for opaque operators too; the [0 <= i]
-     premises keep the union-of-widths model satisfiable at
-     out-of-range index arguments (EC types are inhabited, so every
-     carrier at a natural width is non-empty). *)
-  if not known then begin
-    match binder_index_status genv.te_env codom with
-    | `Guard (rp, rta) when List.for_all tindex_closed rta.indices -> begin
-        try
-          let idxvs =
-            List.map
-              (fun id -> WTerm.create_vsymbol (preid id) WTy.ty_int)
-              op.op_tparams.idxvars in
-          let lenv =
-            { lenv with le_lv =
-                List.fold_left2 (fun m id vs -> Mid.add id vs m)
-                  lenv.le_lv op.op_tparams.idxvars idxvs } in
-          let phvs =
-            List.map
-              (fun ty -> WTerm.create_vsymbol (WIdent.id_fresh "_") ty)
-              textra in
-          let argvs =
-            List.map
-              (fun ty -> WTerm.create_vsymbol (WIdent.id_fresh "x") ty)
-              wdom in
-          let allvs = idxvs @ phvs @ argvs in
-          let wapp  = WTerm.t_app_infer ls (List.map WTerm.t_var allvs) in
-          let weqs  =
-            List.map2
-              (fun szls ti ->
-                WTerm.t_equ
-                  (WTerm.t_app_infer szls [wapp])
-                  (trans_form (genv, lenv) (EcCoreFol.f_of_tindex ti)))
-              (size_syms genv rp) rta.indices in
-          let wpre  =
-            List.map (fun v -> w3_ge0 genv (WTerm.t_var v)) idxvs in
-          let wconc =
-            match weqs with
-            | w :: ws -> List.fold_left WTerm.t_and w ws
-            | []      -> assert false in
-          let wbody =
-            match wpre with
-            | []      -> wconc
-            | w :: ws ->
-                WTerm.t_implies (List.fold_left WTerm.t_and w ws) wconc in
-          let wax = WTerm.t_forall_close allvs [] wbody in
-          let pr  =
-            WDecl.create_prsymbol
-              (WIdent.id_fresh (ls.WTerm.ls_name.WIdent.id_string ^ "_size")) in
-          genv.te_task <-
-            WTask.add_decl genv.te_task
-              (WDecl.create_prop_decl WDecl.Paxiom pr wax)
-        with CanNotTranslate -> ()
-      end
-    | _ -> ()
   end;
 
   w3op
@@ -1492,34 +1369,6 @@ let trans_hyp ((genv, lenv) as env) (x, ty) =
     in
     genv.te_task <- WTask.add_decl genv.te_task decl;
     Hid.add genv.te_lc x w3op;
-    (* A constant local at a head-indexed type carries its width as a
-       fact: [size_k x = i_k]. (Function-typed locals into indexed
-       types get no fact -- a completeness gap, not a soundness one.) *)
-    (match dom with
-     | [] -> begin
-         match binder_index_status genv.te_env codom with
-         | `Guard (p, ta) when List.for_all tindex_closed ta.indices ->
-             List.iter2
-               (fun szls ti ->
-                 try
-                   let widx =
-                     trans_form env (EcCoreFol.f_of_tindex ti) in
-                   let wfact =
-                     WTerm.t_equ
-                       (WTerm.t_app_infer szls
-                          [WTerm.t_app_infer ls []])
-                       widx in
-                   let pr =
-                     WDecl.create_prsymbol
-                       (WIdent.id_fresh (EcIdent.name x ^ "_size")) in
-                   genv.te_task <-
-                     WTask.add_decl genv.te_task
-                       (WDecl.create_prop_decl WDecl.Paxiom pr wfact)
-                 with CanNotTranslate -> ())
-               (size_syms genv p) ta.indices
-         | _ -> ()
-       end
-     | _ -> ());
     env
 
   | LD_hyp f ->
@@ -1551,13 +1400,112 @@ let lenv_of_hyps genv (hyps : hyps) : lenv =
   snd (List.fold_left trans_hyp (genv, lenv) (List.rev hyps.h_local))
 
 (* -------------------------------------------------------------------- *)
+(* The indexed types and operators of [f] whose indices mention [vs]. *)
+let index_patterns env (vs : Sid.t) (f : form) =
+  let tys = ref [] and ops = ref [] in
+  let generic ti = Mid.exists (fun x _ -> Sid.mem x vs) (tindex_fv ti) in
+  let push r p tis =
+    if List.exists generic tis then r := (p, norm_indices tis) :: !r in
+  let rec on_ty ty =
+    let ty = EcEnv.ty_hnorm ty env in
+    (match ty.ty_node with
+     | Tconstr (p, ta) -> push tys p ta.indices
+     | _ -> ());
+    EcTypes.ty_iter on_ty ty in
+  let rec on_form f =
+    on_ty f.f_ty;
+    (match f.f_node with
+     | Fop (p, ta) -> push ops p ta.indices; List.iter on_ty ta.types
+     | Fquant (_, bds, _) ->
+         List.iter (function (_, GTty ty) -> on_ty ty | _ -> ()) bds
+     | _ -> ());
+    EcCoreFol.f_iter on_form f in
+  on_form f; (!tys, !ops)
+
+(* The instances of the index variables [vs] of a lemma: for each pattern
+   index mentioning one of them only, the solutions of [pattern = e] for
+   the indices [e] of the instances of the same type or operator in the
+   task. Returns the tuples of the cartesian product. *)
+let index_instances genv (vs : EcIdent.t list) (tys, ops) =
+  let cands = Hid.create 0 in
+  let add v ti =
+    let l = Hid.find_def cands [] v in
+    if not (List.exists (tindex_equal ti) l) then Hid.replace cands v (ti :: l) in
+  let solve pat e =
+    match List.filter (fun v -> Mid.mem v (tindex_fv pat)) vs with
+    | [v] ->
+        let u = EcUid.unique () in
+        let fs =
+          EcCoreSubst.Fsubst.f_subst_init
+            ~idx:(Mid.singleton v (TIUnivar u)) () in
+        let pat = EcCoreSubst.tindex_subst fs pat in
+        begin match tindex_solve_for_univar pat e with
+        | Some (u', ti) when EcUid.uid_equal u u' ->
+            add v (tindex_normalize ti)
+        | _ -> ()
+        end
+    | _ -> () in
+  let match1 tbl (p, pats) =
+    List.iter (fun es ->
+        if List.length es = List.length pats then List.iter2 solve pats es)
+      (Hp.find_def tbl [] p) in
+  List.iter (match1 genv.te_tyidx) tys;
+  List.iter (match1 genv.te_opidx) ops;
+  List.fold_right (fun v acc ->
+      List.concat_map (fun ti -> List.map (fun t -> ti :: t) acc)
+        (Hid.find_def cands [] v))
+    vs [[]]
+
+(* Emits the instances of a pending lemma not emitted yet. *)
+let instantiate_axiom genv (p, ax, dones) =
+  let vs = ax.ax_tparams.idxvars in
+  let gen = Sid.of_list vs in
+  let pats = index_patterns genv.te_env gen ax.ax_spec in
+  let gvs =
+    let mem v (_, tis) = List.exists (fun ti -> Mid.mem v (tindex_fv ti)) tis in
+    List.filter (fun v -> List.exists (mem v) (fst pats @ snd pats)) vs in
+  let ivs = List.filter (fun v -> not (List.mem v gvs)) vs in
+  List.iter (fun tis ->
+      if not (List.exists (List.all2 tindex_equal tis) !dones) then begin
+        dones := tis :: !dones;
+        let fs =
+          EcCoreSubst.Fsubst.f_subst_init
+            ~idx:(List.fold_left2 (fun m v ti -> Mid.add v ti m)
+                    Mid.empty gvs tis) () in
+        let fs =
+          List.fold_left2 (fun fs v ti ->
+              EcCoreSubst.Fsubst.f_bind_local fs v (EcCoreFol.f_of_tindex ti))
+            fs gvs tis in
+        let spec = EcCoreSubst.Fsubst.f_subst fs ax.ax_spec in
+        let lenv = fst (lenv_of_tparams ax.ax_tparams) in
+        let idx_vs =
+          List.map (fun id -> WTerm.create_vsymbol (preid id) WTy.ty_int) ivs in
+        let lenv =
+          { lenv with le_lv =
+              List.fold_left2 (fun m id vs -> Mid.add id vs m)
+                lenv.le_lv ivs idx_vs } in
+        add_axiom ~qvars:idx_vs (genv, lenv) (preid_p p) spec
+      end)
+    (index_instances genv gvs pats)
+
+(* Instantiates the pending lemmas until no new instance of an indexed
+   type or operator appears, for at most [rounds] rounds. *)
+let saturate ?(rounds = 3) genv =
+  let rec go k =
+    let n = genv.te_ninst in
+    List.iter (instantiate_axiom genv) (List.rev genv.te_pending);
+    if genv.te_ninst <> n && k > 1 then go (k - 1)
+  in go rounds
+
 let trans_axiom genv (p, ax) =
-(*  if not ax.ax_nosmt then *)
+  let vs = Sid.of_list ax.ax_tparams.idxvars in
+  if not (Sid.is_empty vs) &&
+     (let tys, ops = index_patterns genv.te_env vs ax.ax_spec in
+      not (List.is_empty tys && List.is_empty ops))
+  then
+    genv.te_pending <- (p, ax, ref []) :: genv.te_pending
+  else
     let lenv = fst (lenv_of_tparams ax.ax_tparams) in
-    (* A polymorphic lemma's idxvars are int-valued: bind each to a fresh
-       Why3 int variable and universally quantify the emitted axiom over
-       them (type variables are handled by Why3's own type polymorphism;
-       int indices need explicit quantification). *)
     let idx_vs =
       List.map (fun id -> WTerm.create_vsymbol (preid id) WTy.ty_int)
         ax.ax_tparams.idxvars in
@@ -1987,6 +1935,7 @@ let dump_why3 (env : EcEnv.env) (filename : string) =
   let ()    = add_core_bindings tenv in
 
   List.iter (trans_axiom tenv) (EcEnv.Ax.all env);
+  saturate tenv;
   dump_tasks tenv.te_task filename
 
 let init hyps concl =
@@ -2052,6 +2001,7 @@ let cnt = Counter.create ()
 
 let make_task tenv toadd decl=
     List.iter (trans_axiom tenv) toadd;
+    saturate tenv;
     WTask.add_decl tenv.te_task decl
 
 let check ?notify (pi : P.prover_infos) (hyps : LDecl.hyps) (concl : form) =
@@ -2064,14 +2014,14 @@ let check ?notify (pi : P.prover_infos) (hyps : LDecl.hyps) (concl : form) =
       (fun () -> close_out stream) in
 
   (* If the goal contains anything we cannot translate to Why3
-     (currently: indexed types), bail out with [false] — the user
+     (currently: indexed datatypes and records), bail out with [false] — the user
      will see the standard "no provers" failure rather than a crash. *)
   match
     try Some (init hyps concl)
     with CanNotTranslate ->
       notify |> oiter (fun notify -> notify `Warning (lazy
         "SMT: skipped goal containing constructs not yet exported \
-         to Why3 (e.g. indexed types)"));
+         to Why3 (e.g. indexed datatypes)"));
       None
   with
   | None -> false
@@ -2089,8 +2039,7 @@ let check ?notify (pi : P.prover_infos) (hyps : LDecl.hyps) (concl : form) =
         (lazy (Buffer.contents buffer)))
     end;
 
-    (* An added hypothesis may itself mention an indexed type — skip
-       it cleanly the same way the goal-level path does. *)
+    (* An added lemma may itself mention an indexed datatype. *)
     let task =
       try Some (make_task tenv toadd decl)
       with CanNotTranslate -> None

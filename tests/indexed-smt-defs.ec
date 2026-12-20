@@ -1,7 +1,6 @@
-(* Definitions of indexed operators reach the provers: an indexed op
-   with a plain body is exported as a standard Why3 definition, with
-   one bound [int] variable per idxvar (conservative, so no [0 <= i]
-   guard is needed).  Before, every indexed op was opaque to smt and
+(* Definitions of indexed operators reach the provers: each instance of
+   an indexed op with a plain body is exported as a Why3 definition, its
+   indices substituted.  Before, every indexed op was opaque to smt and
    definitional goals were silently unprovable. *)
 
 require import AllCore.
