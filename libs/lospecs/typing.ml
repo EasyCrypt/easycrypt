@@ -102,7 +102,7 @@ let check_plain_arg (_ : env) (arg : pexpr option loced) =
 (* -------------------------------------------------------------------- *)
 let as_nativeint_constant (e : pexpr) : int =
   match e.data with
-  | PEInt (i, None) -> Int64.to_int i
+  | PEInt (i, None) -> Z.to_int i
   | _ -> tyerror e.range "integer constant expected"
 
   (* -------------------------------------------------------------------- *)
