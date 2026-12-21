@@ -111,7 +111,8 @@ let non_positive' (s : EcIdent.ident) ctx = raise (NonPositive [(s.id_symb, ctx)
 (** Strict positivity enforces the following, for every variant of the datatype p:
     - for each subterm (a → b), p ∉ fv(a);
     - inductive occurences a₁ a₂ .. aₙ p are such that aᵢ is the i-th type
-      parameter of p (regularity), hence ∀i. p ∉ fv(aᵢ)
+      parameter of p, and its indices are the index parameters of p
+      (regularity), hence ∀i. p ∉ fv(aᵢ)
 
     Crucially, this has to be checked whenever p occurs in an instance of
     another type constructor. *)
@@ -170,14 +171,18 @@ and check_positivity_ident fct p params ident ty =
       check_positivity_ident fct p params ident to_
 
 (** Ensures all occurrences of path [p] are positive in type [ty], and that
-    they are applied to the type parameters [params] of [p] (regularity) *)
+    they are applied to the type and index parameters [params] of [p]
+    (regularity) *)
 let rec check_positivity_path fct p params ty =
   match ty.ty_node with
   | Tglob _ | Tunivar _ | Tvar _ -> ()
   | Ttuple tys -> List.iter (check_positivity_path fct p params) tys
   | Tconstr (q, args) when EcPath.p_equal q p ->
-      if not (ty_params_compat args.types params.tyvars) then
-        non_positive p (TypePositionRestriction ty)
+      if not (ty_params_compat args.types params.tyvars)
+      || not (List.for_all2
+                (fun ti id -> EcAst.tindex_equal ti (EcAst.TIVar id))
+                args.indices params.idxvars)
+      then non_positive p (TypePositionRestriction ty)
   | Tconstr (q, args) ->
       let decl = fct q in
       List.iter (check_positivity_path fct p params) args.types;
