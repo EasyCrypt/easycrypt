@@ -33,13 +33,9 @@ op build : int r<:5> = {| fld = mk |}.
 lemma build_fld : build.`fld = mk[:5]<:int>.
 proof. by rewrite /build. qed.
 
-(* SMT on indexed records degrades cleanly (no sound erased encoding
-   yet: CanNotTranslate, not a Why3 arity anomaly) *)
+(* SMT on indexed records: one Why3 record per instance *)
 lemma build_fld_smt : build.`fld = mk[:5]<:int>.
-proof.
-fail smt().
-by rewrite /build.
-qed.
+proof. smt(). qed.
 
 (* chained index univars through proof-term application *)
 op vinit {n} ['a] : 'a -> 'a vec<:n>.

@@ -29,17 +29,13 @@ proof. smt(). qed.
 lemma t_shift {k} (v : vec<:k+1>) : szp v = sz v + (k + 1).
 proof. smt(). qed.
 
-(* matchfix over an indexed datatype: stays opaque, and the datatype
-   itself is not exported -- the goal punts and smt fails cleanly
-   (no anomaly) *)
+(* matchfix over an indexed datatype: one Why3 datatype and one
+   definition per instance *)
 type {n} 'a ivec = [ INil | ICons of 'a & 'a ivec<:n> ].
 
 op hd {n} (d : int) (xs : int ivec<:n>) : int =
   with xs = INil      => d
   with xs = ICons y _ => y.
 
-lemma t_fix_punts (xs : int ivec<:3>) : hd 0 xs = hd 0 xs.
-proof.
-fail smt().
-by [].
-qed.
+lemma t_fix (xs : int ivec<:3>) y : xs = ICons y INil => hd 0 xs = y.
+proof. smt(). qed.

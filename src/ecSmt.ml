@@ -98,8 +98,8 @@ type tenv = {
   (*---*) te_known_w3   : w3_known_op Hp.t;
   (*---*) tk_known_w3   : (kpattern * w3_known_op) list;
   (*---*) te_ty         : w3ty Hp.t;
-  (* One Why3 sort per instance [t<:e>] of an abstract indexed type and
-     one symbol per instance [f<:e>] of an indexed operator, for each
+  (* One Why3 sort per instance [t<:e>] of an indexed type and one
+     symbol per instance [f<:e>] of an indexed operator, for each
      normal form [e]. Erasing the indices is unsound: an axiom on
      [t<:1>] would then also constrain [t<:2>]. [te_goalidx]: the
      instances of the goal and its hypotheses. *)
@@ -471,13 +471,11 @@ let rec trans_ty ((genv, lenv) as env) ty =
   | Tconstr (p, tys) when not (List.is_empty tys.indices) -> begin
       let tyd = EcEnv.Ty.by_path p genv.te_env in
       match tyd.tyd_type with
-      | Abstract ->
+      | Abstract | Datatype _ | Record _ ->
           let ts = trans_ptyi genv p (norm_indices tys.indices) in
           WTy.ty_app ts (trans_tys env tys.types)
       | Concrete _ ->
           trans_ty env (EcEnv.ty_hnorm ty genv.te_env)
-      | Datatype _ | Record _ ->
-          raise CanNotTranslate
     end
 
   | Tconstr (p, tys) ->
@@ -504,6 +502,9 @@ and trans_ptyi genv p idx =
   | Some ts -> ts
   | None ->
       let tyd = EcEnv.Ty.by_path p genv.te_env in
+      match tyd.tyd_type with
+      | Datatype _ | Record _ -> trans_tydecl ~idx genv (p, tyd)
+      | _ ->
       let _, tparams = lenv_of_tparams tyd.tyd_params in
       let name =
         String.concat "_" (EcPath.basename p :: List.map index_name idx) in
@@ -513,42 +514,66 @@ and trans_ptyi genv p idx =
       add_instance genv.te_tyidx p idx;
       ts
 
-and trans_tydecl genv (p, tydecl) =
-  let pid = preid_p p in
+(* With [idx], the instance [p<:idx>] of an indexed datatype or record:
+   its own Why3 datatype, constructors and projections, the indices
+   substituted in the types of the fields. *)
+and trans_tydecl ?(idx = []) genv (p, tydecl) =
+  let indexed = not (List.is_empty idx) in
+  let preid_i q =
+    if not indexed then preid_p q else
+    str_p (String.concat "_" (EcPath.tostring q :: List.map index_name idx)) in
+  let pid = preid_i p in
   let lenv, tparams = lenv_of_tparams tydecl.tyd_params in
+  let sty =
+    if not indexed then identity else
+    let idx =
+      List.fold_left2 (fun m id ti -> Mid.add id ti m)
+        Mid.empty tydecl.tyd_params.idxvars idx in
+    EcCoreSubst.ty_subst (EcCoreSubst.Fsubst.f_subst_init ~idx ()) in
+  let trans_fty ty = trans_ty (genv, lenv) (sty ty) in
 
-  (* Indexed datatypes and records are not translated: they would need
-     one Why3 datatype per instance. *)
-  (match tydecl.tyd_type with
-   | Datatype _ | Record _
-       when not (List.is_empty tydecl.tyd_params.idxvars) ->
-       raise CanNotTranslate
-   | _ -> ());
+  let register_ty ts =
+    if not indexed then Hp.add genv.te_ty p ts else begin
+      Hpi.add genv.te_tyi (p, idx) ts;
+      add_instance genv.te_tyidx p idx
+    end in
+
+  let register_op (q, wop) =
+    if not indexed then Hp.add genv.te_op q wop else begin
+      Hpi.add genv.te_opi (q, idx) wop;
+      add_instance genv.te_opidx q idx
+    end in
+
+  let self () =
+    trans_ty (genv, lenv)
+      (tconstr ~indices:idx
+         ~tyargs:(List.map tvar tydecl.tyd_params.tyvars) p) in
 
   let ts, opts, decl =
     match tydecl.tyd_type with
     | Abstract ->
         let ts = WTy.create_tysymbol pid tparams WTy.NoDef in
+        register_ty ts;
         (ts, [], WDecl.create_ty_decl ts)
 
     | Concrete ty ->
         let ty = trans_ty (genv, lenv) ty in
         let ts = WTy.create_tysymbol pid tparams (WTy.Alias ty) in
+        register_ty ts;
         (ts, [], WDecl.create_ty_decl ts)
 
     | Datatype dt ->
         let ncs  = List.length dt.tydt_ctors in
         let ts   = WTy.create_tysymbol pid tparams WTy.NoDef in
 
-        Hp.add genv.te_ty p ts;
+        register_ty ts;
 
-        let wdom = tconstr ~tyargs:(List.map tvar tydecl.tyd_params.tyvars) p in
-        let wdom = trans_ty (genv, lenv) wdom in
+        let wdom = self () in
 
         let for_ctor (c, ctys) =
           let wcid  = pqoname (prefix p) c in
-          let wctys = List.map (trans_ty (genv, lenv)) ctys in
-          let wcls  = WTerm.create_lsymbol ~constr:ncs (preid_p wcid) wctys (Some wdom) in
+          let wctys = List.map trans_fty ctys in
+          let wcls  = WTerm.create_lsymbol ~constr:ncs (preid_i wcid) wctys (Some wdom) in
           let w3op  = plain_w3op ~name:c tparams wcls in
           ((wcid, w3op), (wcls, List.make (List.length ctys) None)) in
 
@@ -559,22 +584,21 @@ and trans_tydecl genv (p, tydecl) =
     | Record (_, rc) ->
         let ts = WTy.create_tysymbol pid tparams WTy.NoDef in
 
-        Hp.add genv.te_ty p ts;
+        register_ty ts;
 
-        let wdom  = tconstr ~tyargs:(List.map tvar tydecl.tyd_params.tyvars) p in
-        let wdom  = trans_ty (genv, lenv) wdom in
+        let wdom = self () in
 
         let for_field (fname, fty) =
           let wfid  = pqoname (prefix p) fname in
-          let wfty  = trans_ty (genv, lenv) fty in
-          let wcls  = WTerm.create_lsymbol ~proj:true (preid_p wfid) [wdom] (Some wfty) in
+          let wfty  = trans_fty fty in
+          let wcls  = WTerm.create_lsymbol ~proj:true (preid_i wfid) [wdom] (Some wfty) in
           let w3op  = plain_w3op ~name:fname tparams wcls in
           ((wfid, w3op), wcls)
         in
 
         let wcid  = EI.record_ctor_path p in
-        let wctys = List.map (trans_ty (genv, lenv)) (List.map snd rc) in
-        let wcls  = WTerm.create_lsymbol ~constr:1 (preid_p wcid) wctys (Some wdom) in
+        let wctys = List.map trans_fty (List.map snd rc) in
+        let wcls  = WTerm.create_lsymbol ~constr:1 (preid_i wcid) wctys (Some wdom) in
         let w3op  = plain_w3op ~name:(basename wcid) tparams wcls in
 
         let opts, wproj = List.split (List.map for_field rc) in
@@ -585,8 +609,7 @@ and trans_tydecl genv (p, tydecl) =
   in
 
   genv.te_task <- WTask.add_decl genv.te_task decl;
-  Hp.add genv.te_ty p ts;
-  List.iter (fun (p, wop) -> Hp.add genv.te_op p wop) opts;
+  List.iter register_op opts;
   ts
 
 (* -------------------------------------------------------------------- *)
@@ -881,12 +904,17 @@ and trans_app  ((genv, lenv) as env : tenv * lenv) (f : form) args =
       WTerm.t_if_simp (Cast.force_prop wb) wt wf
 
   | Fmatch (fb, bs, _ty) ->
-      let p, dty, tvs = oget (EcEnv.Ty.get_top_decl fb.f_ty genv.te_env) in
-      let dty = oget (EcDecl.tydecl_as_datatype dty) in
+      let fbty = EcEnv.ty_hnorm fb.f_ty genv.te_env in
+      let p, idx =
+        match fbty.ty_node with
+        | Tconstr (p, ta) -> (p, norm_indices ta.indices)
+        | _ -> assert false in
+      let dty = oget (EcDecl.tydecl_as_datatype (EcEnv.Ty.by_path p genv.te_env)) in
       let bs = List.combine bs dty.tydt_ctors in
 
       let wfb = trans_form env fb in
-      let wbs = List.map (trans_branch env (p, dty, tvs)) bs in
+      let wcty = trans_ty env fbty in
+      let wbs = List.map (trans_branch env (p, idx, wcty)) bs in
       let wbs = Cast.merge_branches wbs in
       WTerm.t_case_close_simp wfb wbs
 
@@ -898,7 +926,7 @@ and trans_app  ((genv, lenv) as env : tenv * lenv) (f : form) args =
       apply_highorder (trans_form env f) args
 
 (* -------------------------------------------------------------------- *)
-and trans_branch (genv, lenv) (p, _dty, tvs) (f, (cname, argsty)) =
+and trans_branch (genv, lenv) (p, idx, wcty) (f, (cname, argsty)) =
   let nargs = List.length argsty in
   let xs, f =
     let xs, f = decompose_lambda f in
@@ -906,13 +934,9 @@ and trans_branch (genv, lenv) (p, _dty, tvs) (f, (cname, argsty)) =
     let xs1 = List.map (snd_map gty_as_ty) xs1 in
     (xs1, f_lambda xs2 f) in
   let csymb = EcPath.pqoname (EcPath.prefix p) cname in
-  let csymb =
-    match (trans_op genv csymb).w3op_fo with
-    | `LDecl csymb -> csymb | _ -> assert false
-  in
+  let csymb = w3op_as_ldecl (trans_opi genv csymb idx).w3op_fo in
 
   let lenv, ws = trans_lvars genv lenv xs in
-  let wcty = trans_ty (genv, lenv) (tconstr ~tyargs:tvs p) in
   let ws = List.map WTerm.pat_var ws in
   let ws = WTerm.pat_app csymb ws wcty in
   let wf = trans_app (genv, lenv) f [] in
@@ -956,11 +980,14 @@ and trans_letbinding (genv, lenv) (lp, f1, f2) args =
     WTerm.t_case w1 [br]
 
   | LRecord (p,ids) ->
-  (*  ignore (trans_ty (genv,lenv) f1.f_ty); *)
+    let idx =
+      match (EcEnv.ty_hnorm f1.f_ty genv.te_env).ty_node with
+      | Tconstr (_, ta) -> norm_indices ta.indices
+      | _ -> assert false in
     let p = EI.record_ctor_path p in
     let ids = List.map (fst_map (ofdfl (fun _ -> EcIdent.create "_"))) ids in
     let lenv, vs = trans_lvars genv lenv ids in
-    let ls = w3op_as_ldecl (trans_op genv p).w3op_fo in
+    let ls = w3op_as_ldecl (trans_opi genv p idx).w3op_fo in
     let pat = WTerm.pat_app ls (List.map WTerm.pat_var vs) (WTerm.t_type w1) in
     let w2 = trans_app (genv,lenv) f2 args in
     let br = WTerm.t_close_branch pat w2 in
@@ -1129,8 +1156,15 @@ and trans_body (genv, lenv) wdom wcodom topbody =
   in (params, body)
 
 (* -------------------------------------------------------------------- *)
-and trans_fix (genv, lenv) (wdom, o) =
-  let (lenv, vs) = trans_lvars genv lenv o.opf_args in
+and trans_fix ?(sty = identity) ?(sf = identity) (genv, lenv) (wdom, o) =
+  let args = List.map (snd_map sty) o.opf_args in
+  let (lenv, vs) = trans_lvars genv lenv args in
+  let ctor_idx =
+    List.map (fun i ->
+        match (EcEnv.ty_hnorm (snd (List.nth args i)) genv.te_env).ty_node with
+        | Tconstr (_, ta) -> norm_indices ta.indices
+        | _ -> assert false)
+      (fst o.opf_struct) in
   let pterm   = List.map (List.nth vs) (fst o.opf_struct) in
   let ptermty = List.map (fun x -> x.WTerm.vs_ty) pterm in
   let ptermc  = List.length ptermty in
@@ -1147,15 +1181,17 @@ and trans_fix (genv, lenv) (wdom, o) =
       | OPB_Branch bs ->
           Parray.fold_left
             (fun ptns b ->
-              let cl = oget (Hp.find_opt genv.te_op (fst b.opb_ctor)) in
+              let idx = List.nth ctor_idx (List.length ctors) in
+              let cl = trans_opi genv (fst b.opb_ctor) idx in
               let cl = w3op_as_ldecl cl.w3op_fo in
               compile ptns (cl :: ctors, b.opb_sub))
             ptns bs
 
       | OPB_Leaf (locals, e) ->
           let ctors = List.rev ctors in
+          let locals = List.map (List.map (snd_map sty)) locals in
           let lenv, cvs = List.map_fold (trans_lvars genv) lenv locals in
-          let fe = EcCoreFol.form_of_expr e in
+          let fe = sf (EcCoreFol.form_of_expr e) in
 
           let we = trans_app (genv, lenv) fe eargs in
 
@@ -1286,11 +1322,17 @@ and create_op ?(body = false) ?(idx = []) (genv : tenv) p =
               default ()
           end
 
-        | true, OB_oper (Some (OP_Fix body)) when List.is_empty idx ->
+        | true, OB_oper (Some (OP_Fix body)) ->
           OneShot.now register;
-          let wparams, wbody = trans_fix (genv, lenv) (wdom, body) in
-          let wbody = Cast.arg wbody ls.WTerm.ls_value in
-          WDecl.create_logic_decl [WDecl.make_ls_defn ls (wextra@wparams) wbody]
+          let sty = Option.fold ~none:identity ~some:EcCoreSubst.ty_subst fs in
+          begin try
+            let wparams, wbody =
+              trans_fix ~sty ~sf:subst_f (genv, lenv) (wdom, body) in
+            let wbody = Cast.arg wbody ls.WTerm.ls_value in
+            WDecl.create_logic_decl [WDecl.make_ls_defn ls (wextra@wparams) wbody]
+          with CanNotTranslate when not (List.is_empty idx) ->
+            default ()
+          end
 
         | true, OB_pred (Some (PR_Plain body)) -> begin
             try
@@ -2070,15 +2112,14 @@ let check ?notify (pi : P.prover_infos) (hyps : LDecl.hyps) (concl : form) =
         "%a@." Why3.Pretty.print_task task)
       (fun () -> close_out stream) in
 
-  (* If the goal contains anything we cannot translate to Why3
-     (currently: indexed datatypes and records), bail out with [false] — the user
-     will see the standard "no provers" failure rather than a crash. *)
+  (* If the goal contains anything we cannot translate to Why3, bail out
+     with [false] — the user will see the standard "no provers" failure
+     rather than a crash. *)
   match
     try Some (init hyps concl)
     with CanNotTranslate ->
       notify |> oiter (fun notify -> notify `Warning (lazy
-        "SMT: skipped goal containing constructs not yet exported \
-         to Why3 (e.g. indexed datatypes)"));
+        "SMT: skipped goal containing constructs not exported to Why3"));
       None
   with
   | None -> false
@@ -2096,7 +2137,7 @@ let check ?notify (pi : P.prover_infos) (hyps : LDecl.hyps) (concl : form) =
         (lazy (Buffer.contents buffer)))
     end;
 
-    (* An added lemma may itself mention an indexed datatype. *)
+    (* An added lemma may itself contain such a construct. *)
     let task =
       try Some (make_task pi tenv toadd decl)
       with CanNotTranslate -> None
