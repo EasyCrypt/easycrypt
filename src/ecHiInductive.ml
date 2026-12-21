@@ -502,8 +502,11 @@ let trans_matchfix
       let codom    = ty_subst ts codom in
       let opexpr   = EcPath.pqname (EcEnv.root env) name in
       let args     = List.map (snd_map (ty_subst ts)) args in
-      let opexpr   = e_op opexpr ~tyargs:(List.map tvar tparams.tyvars)
-                       (toarrow (List.map snd args) codom) in
+      let opexpr   =
+        e_op opexpr
+          ~indices:(List.map (fun id -> EcAst.TIVar id) tparams.idxvars)
+          ~tyargs:(List.map tvar tparams.tyvars)
+          (toarrow (List.map snd args) codom) in
       let ebsubst  =
         bind_elocal ts opname opexpr
       in
