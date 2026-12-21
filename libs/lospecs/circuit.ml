@@ -504,6 +504,7 @@ let smulh (r1 : reg) (r2 : reg) : reg =
   snd (smul_ r1 r2)
 
 (* -------------------------------------------------------------------- *)
+(* Saturates a signed value to the signed range of [size] bits *)
 let ssat ~(size : int) (r : reg) : reg =
   assert (0 < size);
   assert (size < Array.length r);
@@ -521,6 +522,7 @@ let ssat ~(size : int) (r : reg) : reg =
   mux_reg [|(cm, rm); (cM, rM)|] ro
 
 (* -------------------------------------------------------------------- *)
+(* Saturates a signed value to the unsigned range of [size] bits: a negative input gives 0 *)
 let usat ~(size : int) (r : reg) : reg =
   assert (size < Array.length r);
 
@@ -535,6 +537,14 @@ let usat ~(size : int) (r : reg) : reg =
   let cM = and_ (neg msb) (ors rh) in
 
   mux_reg [|(cm, rm); (cM, rM)|] ro
+
+(* -------------------------------------------------------------------- *)
+(* Saturates an unsigned value to [size] bits *)
+let uusat ~(size : int) (r : reg) : reg =
+  assert (size < Array.length r);
+
+  let rl, rh = split_at_arr size r in
+  mux2_reg rl (Array.make size true_) (ors rh)
 
 (* -------------------------------------------------------------------- *)
 let sat ~(signed : bool) ~(size : int) (r : reg) : reg =
@@ -555,8 +565,14 @@ let ssadd (r1 : reg) (r2 : reg) : reg =
 
 (* -------------------------------------------------------------------- *)
 let usadd (r1 : reg) (r2 : reg) : reg =
-  let r = addc r1 r2 in
-  usat ~size:(Array.length r - 1) r
+  let n1 = Array.length r1 in
+  let n2 = Array.length r2 in
+  let n = max n1 n2 in
+
+  let r1 = uextend ~size:(n+1) r1 in
+  let r2 = uextend ~size:(n+1) r2 in
+
+  uusat ~size:n (add_dropc r1 r2)
 
 (* -------------------------------------------------------------------- *)
 let usmul (r1 : reg) (r2 : reg) : reg =
