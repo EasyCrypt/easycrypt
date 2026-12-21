@@ -645,6 +645,7 @@ module Prover = struct
     pl_unwanted   : EcProvers.hints option;
     pl_dumpin     : string located option;
     pl_selected   : bool option;
+    pl_idxinst    : bool option;
     gn_debug      : bool option;
   }
 
@@ -662,6 +663,7 @@ module Prover = struct
     pl_unwanted  = None;
     pl_dumpin    = None;
     pl_selected  = None;
+    pl_idxinst   = None;
     gn_debug     = None;
   }
 
@@ -702,6 +704,7 @@ module Prover = struct
       pl_unwanted  = omap (process_dbhint env) ppr.plem_unwanted;
       pl_dumpin    = ppr.plem_dumpin;
       pl_selected  = ppr.plem_selected;
+      pl_idxinst   = ppr.plem_idxinst;
       gn_debug     = ppr.psmt_debug;
     }
 
@@ -720,6 +723,7 @@ module Prover = struct
     let pr_wanted    = odfl dft.pr_wanted options.pl_wanted in
     let pr_unwanted  = odfl dft.pr_unwanted options.pl_unwanted in
     let pr_selected  = odfl dft.pr_selected options.pl_selected in
+    let pr_idxinst   = odfl dft.pr_idxinst options.pl_idxinst in
     let pr_quorum    = max 1 (odfl dft.pr_quorum options.po_quorum) in
     let pr_dumpin    = options.pl_dumpin in
     let pr_provers   =
@@ -733,7 +737,7 @@ module Prover = struct
     { pr_maxprocs; pr_provers ; pr_timelimit; pr_cpufactor;
       pr_verbose ; pr_all     ; pr_max      ;
       pr_wanted  ; pr_unwanted; pr_selected ; pr_quorum   ;
-      pr_dumpin  ;
+      pr_dumpin  ; pr_idxinst ; pr_instances = [];
       gn_debug   ; }
 
   (* -------------------------------------------------------------------- *)

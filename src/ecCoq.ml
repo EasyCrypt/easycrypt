@@ -236,7 +236,7 @@ let check
   let ec_env, hyps, tenv, decl = EcSmt.init hyps concl in
 
   let execute_task toadd =
-    let task = EcSmt.make_task tenv toadd decl in
+    let task = EcSmt.make_task pi tenv toadd decl in
     let result =
       build_proof_task ~notify ~name:(mk_loc loc name) ~coqmode ~config ~env task in
     Option.map (fun r -> r = `Valid) result

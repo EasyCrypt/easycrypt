@@ -101,15 +101,17 @@ type tenv = {
   (* One Why3 sort per instance [t<:e>] of an abstract indexed type and
      one symbol per instance [f<:e>] of an indexed operator, for each
      normal form [e]. Erasing the indices is unsound: an axiom on
-     [t<:1>] would then also constrain [t<:2>]. *)
+     [t<:1>] would then also constrain [t<:2>]. [te_goalidx]: the
+     instances of the goal and its hypotheses. *)
   (*---*) te_tyi        : WTy.tysymbol Hpi.t;
   (*---*) te_opi        : w3op Hpi.t;
   (*---*) te_tyidx      : tindex list list Hp.t;
   (*---*) te_opidx      : tindex list list Hp.t;
-  mutable te_ninst      : int;
-  (* Lemmas generic in indices occurring in index positions, with the
-     instances already emitted. *)
-  mutable te_pending    : (EcPath.path * axiom * tindex list list ref) list;
+  mutable te_goalidx    : tindex list list Hp.t * tindex list list Hp.t;
+  (* Lemmas sent at instances only, with the instances already sent. *)
+  mutable te_pending    : (EcPath.path * axiom * tindex option list list ref) list;
+  mutable te_inst       : (EcPath.path * tindex option list) list;
+  mutable te_auto       : bool;
   (*---*) te_op         : w3op Hp.t;
   (*---*) te_lc         : w3op Hid.t;
   mutable te_lam        : WTerm.term Mta.t;
@@ -130,8 +132,10 @@ let empty_tenv env task (kwty, kw, kwk) =
     te_opi        = Hpi.create 0;
     te_tyidx      = Hp.create 0;
     te_opidx      = Hp.create 0;
-    te_ninst      = 0;
+    te_goalidx    = (Hp.create 0, Hp.create 0);
     te_pending    = [];
+    te_inst       = [];
+    te_auto       = true;
     te_op         = Hp.create 0;
     te_lc         = Hid.create 0;
     te_lam        = Mta.empty;
@@ -445,9 +449,8 @@ let rec index_name (ti : tindex) =
   | TIAdd (a, b) -> Format.sprintf "%s_p_%s" (index_name a) (index_name b)
   | TIMul (a, b) -> Format.sprintf "%s_x_%s" (index_name a) (index_name b)
 
-let add_instance genv tbl p idx =
-  Hp.replace tbl p (idx :: Hp.find_def tbl [] p);
-  genv.te_ninst <- genv.te_ninst + 1
+let add_instance tbl p idx =
+  Hp.replace tbl p (idx :: Hp.find_def tbl [] p)
 
 (* -------------------------------------------------------------------- *)
 (* Raised when a fragment of an EasyCrypt formula or type cannot be
@@ -507,7 +510,7 @@ and trans_ptyi genv p idx =
       let ts = WTy.create_tysymbol (WIdent.id_fresh name) tparams WTy.NoDef in
       genv.te_task <- WTask.add_ty_decl genv.te_task ts;
       Hpi.add genv.te_tyi (p, idx) ts;
-      add_instance genv genv.te_tyidx p idx;
+      add_instance genv.te_tyidx p idx;
       ts
 
 and trans_tydecl genv (p, tydecl) =
@@ -1259,7 +1262,7 @@ and create_op ?(body = false) ?(idx = []) (genv : tenv) p =
   let register = OneShot.mk (fun () ->
     if List.is_empty idx then Hp.add genv.te_op p w3op else begin
       Hpi.add genv.te_opi (p, idx) w3op;
-      add_instance genv genv.te_opidx p idx
+      add_instance genv.te_opidx p idx
     end) in
 
   if not known then begin
@@ -1422,61 +1425,110 @@ let index_patterns env (vs : Sid.t) (f : form) =
     EcCoreFol.f_iter on_form f in
   on_form f; (!tys, !ops)
 
-(* The instances of the index variables [vs] of a lemma: for each pattern
-   index mentioning one of them only, the solutions of [pattern = e] for
-   the indices [e] of the instances of the same type or operator in the
-   task. Returns the tuples of the cartesian product. *)
-let index_instances genv (vs : EcIdent.t list) (tys, ops) =
-  let cands = Hid.create 0 in
-  let add v ti =
-    let l = Hid.find_def cands [] v in
-    if not (List.exists (tindex_equal ti) l) then Hid.replace cands v (ti :: l) in
-  let solve pat e =
-    match List.filter (fun v -> Mid.mem v (tindex_fv pat)) vs with
-    | [v] ->
-        let u = EcUid.unique () in
-        let fs =
-          EcCoreSubst.Fsubst.f_subst_init
-            ~idx:(Mid.singleton v (TIUnivar u)) () in
-        let pat = EcCoreSubst.tindex_subst fs pat in
-        begin match tindex_solve_for_univar pat e with
-        | Some (u', ti) when EcUid.uid_equal u u' ->
-            add v (tindex_normalize ti)
-        | _ -> ()
-        end
-    | _ -> () in
+(* The instances of the index variables [vs] of a lemma, obtained by
+   matching its occurrences [p<:pats>] against the instances [p<:es>] of
+   [(tyidx, opidx)], one unknown at a time. Without a match binding all
+   of [vs], the combinations of the values found for each variable under
+   which the indexed types of the lemma are instances of [tyidx]. *)
+let index_instances (tyidx, opidx) (vs : EcIdent.t list) (tys, ops) =
+  let subst sol ti =
+    let fs = EcCoreSubst.Fsubst.f_subst_init ~idx:sol () in
+    tindex_normalize (EcCoreSubst.tindex_subst fs ti) in
+  let unknowns sol ti =
+    List.filter (fun v -> Mid.mem v (tindex_fv ti) && not (Mid.mem v sol)) vs in
+  let rec solve sol eqs =
+    let progress = ref false in
+    let sol = ref sol in
+    let eqs =
+      List.filter (fun (pat, e) ->
+          let pat = subst !sol pat in
+          match unknowns !sol pat with
+          | [] -> if tindex_equal pat e then false else raise Not_found
+          | [v] ->
+              let u = EcUid.unique () in
+              let pat = subst (Mid.singleton v (TIUnivar u)) pat in
+              begin match tindex_solve_for_univar pat e with
+              | Some (u', ti) when EcUid.uid_equal u u' ->
+                  sol := Mid.add v (tindex_normalize ti) !sol;
+                  progress := true; false
+              | _ -> raise Not_found
+              end
+          | _ -> true) eqs in
+    if !progress && not (List.is_empty eqs) then solve !sol eqs else !sol in
+  let matches = ref [] in
   let match1 tbl (p, pats) =
     List.iter (fun es ->
-        if List.length es = List.length pats then List.iter2 solve pats es)
+        if List.length es = List.length pats then
+          try matches := solve Mid.empty (List.combine pats es) :: !matches
+          with Not_found -> ())
       (Hp.find_def tbl [] p) in
-  List.iter (match1 genv.te_tyidx) tys;
-  List.iter (match1 genv.te_opidx) ops;
-  List.fold_right (fun v acc ->
-      List.concat_map (fun ti -> List.map (fun t -> ti :: t) acc)
-        (Hid.find_def cands [] v))
-    vs [[]]
+  List.iter (match1 tyidx) tys;
+  List.iter (match1 opidx) ops;
+  let key sol = List.map (fun v -> Mid.find v sol) vs in
+  let full = List.filter (fun sol -> List.for_all (fun v -> Mid.mem v sol) vs) !matches in
+  if not (List.is_empty full) then
+    List.fold_left (fun acc sol ->
+        let k = key sol in
+        if List.exists (List.all2 tindex_equal k) acc then acc else k :: acc)
+      [] full
+  else
+    let cands v =
+      List.fold_left (fun acc sol ->
+          match Mid.find_opt v sol with
+          | Some ti when not (List.exists (tindex_equal ti) acc) -> ti :: acc
+          | _ -> acc)
+        [] !matches in
+    let known tis (p, pats) =
+      match Hp.find_def tyidx [] p with
+      | [] -> true
+      | es ->
+          let sol = List.fold_left2 (fun m v ti -> Mid.add v ti m) Mid.empty vs tis in
+          let pats = List.map (subst sol) pats in
+          List.exists (List.all2 tindex_equal pats) es in
+    List.fold_right (fun v acc ->
+        List.concat_map (fun ti -> List.map (fun t -> ti :: t) acc) (cands v))
+      vs [[]]
+    |> List.filter (fun tis -> List.for_all (known tis) tys)
 
-(* Emits the instances of a pending lemma not emitted yet. *)
-let instantiate_axiom genv (p, ax, dones) =
+let subst_indices (m : tindex Mid.t) (f : form) =
+  let fs = EcCoreSubst.Fsubst.f_subst_init ~idx:m () in
+  let fs =
+    Mid.fold (fun v ti fs ->
+        EcCoreSubst.Fsubst.f_bind_local fs v (EcCoreFol.f_of_tindex ti))
+      m fs in
+  EcCoreSubst.Fsubst.f_subst fs f
+
+(* Sends a pending lemma at the indices [given]; the unknown ones are
+   found by [index_instances] if [te_auto], or stay quantified if they
+   occur in int positions only. *)
+let instantiate_axiom genv (p, ax, dones) (given : tindex option list) =
   let vs = ax.ax_tparams.idxvars in
-  let gen = Sid.of_list vs in
-  let pats = index_patterns genv.te_env gen ax.ax_spec in
+  let known =
+    List.fold_left2 (fun m v ti ->
+        Option.fold ~none:m ~some:(fun ti -> Mid.add v (tindex_normalize ti) m) ti)
+      Mid.empty vs given in
+  let spec = subst_indices known ax.ax_spec in
+  let unknown = List.filter (fun v -> not (Mid.mem v known)) vs in
+  let pats = index_patterns genv.te_env (Sid.of_list unknown) spec in
   let gvs =
     let mem v (_, tis) = List.exists (fun ti -> Mid.mem v (tindex_fv ti)) tis in
-    List.filter (fun v -> List.exists (mem v) (fst pats @ snd pats)) vs in
-  let ivs = List.filter (fun v -> not (List.mem v gvs)) vs in
+    List.filter (fun v -> List.exists (mem v) (fst pats @ snd pats)) unknown in
+  let ivs = List.filter (fun v -> not (List.mem v gvs)) unknown in
+  let sols =
+    if List.is_empty gvs then [[]]
+    else if genv.te_auto then index_instances genv.te_goalidx gvs pats
+    else [] in
   List.iter (fun tis ->
-      if not (List.exists (List.all2 tindex_equal tis) !dones) then begin
-        dones := tis :: !dones;
-        let fs =
-          EcCoreSubst.Fsubst.f_subst_init
-            ~idx:(List.fold_left2 (fun m v ti -> Mid.add v ti m)
-                    Mid.empty gvs tis) () in
-        let fs =
-          List.fold_left2 (fun fs v ti ->
-              EcCoreSubst.Fsubst.f_bind_local fs v (EcCoreFol.f_of_tindex ti))
-            fs gvs tis in
-        let spec = EcCoreSubst.Fsubst.f_subst fs ax.ax_spec in
+      let sol = List.fold_left2 (fun m v ti -> Mid.add v ti m) Mid.empty gvs tis in
+      let key =
+        List.map (fun v ->
+            match Mid.find_opt v known with
+            | Some ti -> Some ti
+            | None -> Mid.find_opt v sol) vs in
+      let eq = List.all2 (Option.equal tindex_equal) key in
+      if not (List.exists eq !dones) then begin
+        dones := key :: !dones;
+        let spec = subst_indices sol spec in
         let lenv = fst (lenv_of_tparams ax.ax_tparams) in
         let idx_vs =
           List.map (fun id -> WTerm.create_vsymbol (preid id) WTy.ty_int) ivs in
@@ -1486,20 +1538,21 @@ let instantiate_axiom genv (p, ax, dones) =
                 lenv.le_lv ivs idx_vs } in
         add_axiom ~qvars:idx_vs (genv, lenv) (preid_p p) spec
       end)
-    (index_instances genv gvs pats)
+    sols
 
-(* Instantiates the pending lemmas until no new instance of an indexed
-   type or operator appears, for at most [rounds] rounds. *)
-let saturate ?(rounds = 3) genv =
-  let rec go k =
-    let n = genv.te_ninst in
-    List.iter (instantiate_axiom genv) (List.rev genv.te_pending);
-    if genv.te_ninst <> n && k > 1 then go (k - 1)
-  in go rounds
+let instantiate_pending genv =
+  List.iter (fun ((p, ax, _) as pd) ->
+      let given =
+        match List.filter (fun (q, _) -> EcPath.p_equal p q) genv.te_inst with
+        | [] -> [List.map (fun _ -> None) ax.ax_tparams.idxvars]
+        | l  -> List.map snd l in
+      List.iter (instantiate_axiom genv pd) given)
+    (List.rev genv.te_pending)
 
 let trans_axiom genv (p, ax) =
   let vs = Sid.of_list ax.ax_tparams.idxvars in
-  if not (Sid.is_empty vs) &&
+  if List.exists (fun (q, _) -> EcPath.p_equal p q) genv.te_inst ||
+     not (Sid.is_empty vs) &&
      (let tys, ops = index_patterns genv.te_env vs ax.ax_spec in
       not (List.is_empty tys && List.is_empty ops))
   then
@@ -1935,7 +1988,8 @@ let dump_why3 (env : EcEnv.env) (filename : string) =
   let ()    = add_core_bindings tenv in
 
   List.iter (trans_axiom tenv) (EcEnv.Ax.all env);
-  saturate tenv;
+  tenv.te_goalidx <- (Hp.copy tenv.te_tyidx, Hp.copy tenv.te_opidx);
+  instantiate_pending tenv;
   dump_tasks tenv.te_task filename
 
 let init hyps concl =
@@ -1947,6 +2001,7 @@ let init hyps concl =
   let ()    = add_core_bindings tenv in
   let lenv  = lenv_of_hyps tenv hyps in
   let wterm = Cast.force_prop (trans_form (tenv, lenv) concl) in
+  tenv.te_goalidx <- (Hp.copy tenv.te_tyidx, Hp.copy tenv.te_opidx);
   let pr    = WDecl.create_prsymbol (WIdent.id_fresh "goal") in
   let decl  = WDecl.create_prop_decl WDecl.Pgoal pr wterm in
   env,hyps,tenv,decl
@@ -1999,10 +2054,12 @@ let select env pi hyps concl execute_task =
 (* -------------------------------------------------------------------- *)
 let cnt = Counter.create ()
 
-let make_task tenv toadd decl=
-    List.iter (trans_axiom tenv) toadd;
-    saturate tenv;
-    WTask.add_decl tenv.te_task decl
+let make_task (pi : P.prover_infos) tenv toadd decl =
+  tenv.te_inst <- pi.pr_instances;
+  tenv.te_auto <- pi.pr_idxinst;
+  List.iter (trans_axiom tenv) toadd;
+  instantiate_pending tenv;
+  WTask.add_decl tenv.te_task decl
 
 let check ?notify (pi : P.prover_infos) (hyps : LDecl.hyps) (concl : form) =
   let out_task filename task =
@@ -2041,7 +2098,7 @@ let check ?notify (pi : P.prover_infos) (hyps : LDecl.hyps) (concl : form) =
 
     (* An added lemma may itself mention an indexed datatype. *)
     let task =
-      try Some (make_task tenv toadd decl)
+      try Some (make_task pi tenv toadd decl)
       with CanNotTranslate -> None
     in
     match task with

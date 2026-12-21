@@ -26,7 +26,8 @@ val init :
   -> bool
 
 val make_task :
-     tenv
+     prover_infos
+  -> tenv
   -> (EcPath.path * EcDecl.axiom) list
   -> Why3.Decl.decl
   -> Why3.Task.task

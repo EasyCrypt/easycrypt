@@ -262,6 +262,7 @@ module Prover : sig
     pl_unwanted   : EcProvers.hints option;
     pl_dumpin     : string located option;
     pl_selected   : bool option;
+    pl_idxinst    : bool option;
     gn_debug      : bool option;
   }
 

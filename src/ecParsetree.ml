@@ -981,6 +981,7 @@ type pdbmap1 = {
   pht_flag : include_exclude;
   pht_kind : [ `Theory  | `Lemma   ];
   pht_name : pqsymbol;
+  pht_idx  : pidxannot; (* [lemma[:...]] *)
 }
 
 and pdbhint = pdbmap1 list
@@ -1010,6 +1011,7 @@ type pprover_infos = {
   plem_unwanted   : pdbhint option;
   plem_dumpin     : string located option;
   plem_selected   : bool option;
+  plem_idxinst    : bool option;
   psmt_debug      : bool option;
 }
 
@@ -1027,6 +1029,7 @@ let empty_pprover = {
   plem_unwanted   = None;
   plem_dumpin     = None;
   plem_selected   = None;
+  plem_idxinst    = None;
   psmt_debug      = None;
 }
 

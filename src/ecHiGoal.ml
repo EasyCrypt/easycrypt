@@ -269,8 +269,51 @@ let process_cbv ri (tc : tcenv1) =
   t_cbv_with_info (process_simplify_info ri tc) tc
 
 (* -------------------------------------------------------------------- *)
-let process_smt ?loc (ttenv : ttenv) pi (tc : tcenv1) =
-  let pi = ttenv.tt_provers pi in
+(* The instances [lemma[:...]] of the hints, [None] for an unknown index. *)
+let process_smt_instances (ppr : pprover_infos option) (tc : tcenv1) =
+  let hyps = FApi.tc1_hyps tc in
+  let env  = LDecl.toenv hyps in
+  let rec has_univar = function
+    | TIUnivar _ -> true
+    | TIVar _ | TIConst _ -> false
+    | TIAdd (a, b) | TIMul (a, b) -> has_univar a || has_univar b in
+  let known ti = if has_univar ti then None else Some ti in
+  let for1 (h : pdbmap1) =
+    match h.pht_kind, h.pht_flag with
+    | `Lemma, `Include -> begin
+        match EcEnv.Ax.lookup_opt (unloc h.pht_name) env with
+        | None -> None
+        | Some (p, ax) ->
+            let vs = ax.ax_tparams.idxvars in
+            let ue = TTC.unienv_of_hyps hyps in
+            let tvi =
+              TT.transtvi env ue
+                (mk_loc (loc h.pht_name) (TVIunamed (h.pht_idx, []))) in
+            match EcUnify.tvi_indices (Some tvi) with
+            | EcUnify.IXunamed [] ->
+                if List.is_empty vs then None
+                else Some (p, List.map (fun _ -> None) vs)
+            | EcUnify.IXunamed ix ->
+                if List.compare_lengths ix vs <> 0 then
+                  tc_error !!tc
+                    "wrong number of index parameters (%d, expecting %d)"
+                    (List.length ix) (List.length vs);
+                Some (p, List.map known ix)
+            | EcUnify.IXnamed ix ->
+                List.iter (fun (x, _) ->
+                    if not (List.exists (fun v -> EcIdent.name v = x) vs) then
+                      tc_error !!tc "unknown index variable: %s" x)
+                  ix;
+                Some (p, List.map (fun v ->
+                    Option.bind (List.assoc_opt (EcIdent.name v) ix) known) vs)
+      end
+    | _ -> None in
+  Option.bind ppr (fun ppr -> ppr.plem_wanted)
+  |> Option.fold ~none:[] ~some:(List.filter_map for1)
+
+let process_smt ?loc (ttenv : ttenv) ppr (tc : tcenv1) =
+  let pi = ttenv.tt_provers ppr in
+  let pi = { pi with EcProvers.pr_instances = process_smt_instances ppr tc } in
 
   match ttenv.tt_smtmode with
   | `Admit ->
@@ -284,8 +327,9 @@ let process_smt ?loc (ttenv : ttenv) pi (tc : tcenv1) =
 
 (* -------------------------------------------------------------------- *)
 
-let process_coq ~loc ~name (ttenv : ttenv) coqmode  pi (tc : tcenv1) =
-  let pi = ttenv.tt_provers (Some pi) in
+let process_coq ~loc ~name (ttenv : ttenv) coqmode ppr (tc : tcenv1) =
+  let pi = ttenv.tt_provers (Some ppr) in
+  let pi = { pi with EcProvers.pr_instances = process_smt_instances (Some ppr) tc } in
 
   match ttenv.tt_smtmode with
   | `Admit ->

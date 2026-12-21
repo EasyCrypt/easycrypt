@@ -426,6 +426,8 @@ type prover_infos = {
   pr_unwanted  : hints;
   pr_dumpin    : string EcLocation.located option;
   pr_selected  : bool;
+  pr_idxinst   : bool;    (* automatic instances of the lemmas generic in indices *)
+  pr_instances : (EcPath.path * EcAst.tindex option list) list;
   gn_debug     : bool;
 }
 
@@ -443,6 +445,8 @@ let dft_prover_infos = {
   pr_unwanted  = Hints.empty;
   pr_dumpin    = None;
   pr_selected  = false;
+  pr_idxinst   = true;
+  pr_instances = [];
   gn_debug     = false;
 }
 

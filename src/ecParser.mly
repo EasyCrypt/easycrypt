@@ -199,6 +199,7 @@
     | `VERSION        of [ `Full | `Lazy ]
     | `DUMPIN         of string located
     | `SELECTED
+    | `IDXINST        of bool
     | `DEBUG
   ]
 
@@ -235,6 +236,8 @@
            "full"          ;
            "dumpin"        ;
            "selected"      ;
+           "idxinst"       ;
+           "noidxinst"     ;
            "debug"         ]
 
     let as_int = function
@@ -294,6 +297,8 @@
       | "all"            -> get_as_none s o; (`ALL)
       | "selected"       -> get_as_none s o; (`SELECTED)
       | "debug"          -> get_as_none s o; (`DEBUG)
+      | "idxinst"        -> get_as_none s o; (`IDXINST true)
+      | "noidxinst"      -> get_as_none s o; (`IDXINST false)
       | _                ->  assert false
 
     let mk_smt_option (os : smt list) =
@@ -310,6 +315,7 @@
       let dumpin   = ref None in
       let selected = ref None in
       let debug    = ref None in
+      let idxinst  = ref None in
 
       let is_universal p = unloc p = "" || unloc p = "!" in
 
@@ -354,6 +360,7 @@
         | `DUMPIN         f -> dumpin   := Some f
         | `SELECTED         -> selected := Some true
         | `DEBUG            -> debug    := Some true
+        | `IDXINST        b -> idxinst  := Some b
       in
 
       List.iter do1 os;
@@ -375,6 +382,7 @@
         plem_unwanted   = !unwanted;
         plem_dumpin     = !dumpin;
         plem_selected   = !selected;
+        plem_idxinst    = !idxinst;
         psmt_debug      = !debug;
       }
 
@@ -3015,17 +3023,19 @@ occurences:
 
 dbmap1:
 | f=dbmap_flag? x=dbmap_target
-    { { pht_flag = odfl `Include f;
-        pht_kind = (fst x);
-        pht_name = (snd x); } }
+    { let (kind, name, idx) = x in
+      { pht_flag = odfl `Include f;
+        pht_kind = kind;
+        pht_name = name;
+        pht_idx  = idx; } }
 
 %inline dbmap_flag:
 | PLUS  { `Include }
 | MINUS { `Exclude }
 
 %inline dbmap_target:
-| AT x=uqident { (`Theory, x) }
-| x=qident     { (`Lemma , x) }
+| AT x=uqident               { (`Theory, x, IXunamed []) }
+| x=qident ix=idx_app?       { (`Lemma , x, odfl (IXunamed []) ix) }
 
 dbhint:
 | m=dbmap1         { [m] }
