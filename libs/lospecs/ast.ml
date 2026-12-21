@@ -40,7 +40,7 @@ type mulk = [`U of hld | `S of hld | `US]
 (* -------------------------------------------------------------------- *)
 type aexpr_ =
   | EVar of ident
-  | EInt of int64
+  | EInt of Z.t
   | ESlice of aexpr * (aexpr * int * int)
   | EAssign of aexpr * (aexpr * int * int) * aexpr
   | EApp of ident * aexpr list

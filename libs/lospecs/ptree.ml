@@ -61,7 +61,7 @@ type pfname = (psymbol * pword list option) loced
 type pexpr_ =
   | PEParens of pexpr 
   | PEFName of pfname
-  | PEInt of int64 * pword option
+  | PEInt of Z.t * pword option
   | PECond of pexpr * (pexpr * pexpr)
   | PEFun of pargs * pexpr
   | PELet of (psymbol * pargs option * pexpr) * pexpr

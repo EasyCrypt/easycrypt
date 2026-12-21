@@ -160,7 +160,7 @@ let circuit_of_specification (rs : reg list) (p : adef) : reg =
 
     | ESlice (e, ({ node = EInt offset }, size, scale)) ->
       let e = of_expr env e in
-      let offset = (Int64.to_int offset) * scale in
+      let offset = (Z.to_int offset) * scale in
       let size = size * scale in
       Circuit.Reg.extract e offset size
 
@@ -179,7 +179,7 @@ let circuit_of_specification (rs : reg list) (p : adef) : reg =
     | EAssign (e, ({ node = EInt offset }, size, scale), v) ->
       let e = of_expr env e in
       let v = of_expr env v in
-      let offset = (Int64.to_int offset) * scale in
+      let offset = (Z.to_int offset) * scale in
       let size = size * scale in
       let pre, e = Circuit.Reg.split_at offset e in
       let _, post = Circuit.Reg.split_at size e in
@@ -253,7 +253,11 @@ let circuit_of_specification (rs : reg list) (p : adef) : reg =
 
     | EInt i -> begin
       match e.type_ with
-      | `W n -> Circuit.of_int64 ~size:n i
+      | `W n ->
+        if Z.numbits i > n then
+          raise (CircuitSpecError (Format.asprintf
+            "the constant %s does not fit in %d bits" (Z.to_string i) n));
+        Circuit.of_bigint ~size:n i
       | _ -> raise (CircuitSpecError (Format.asprintf "Expected int got %a" pp_atype e.type_)) 
     end
 
