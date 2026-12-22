@@ -129,7 +129,7 @@ theory BVOperators.
   
     op bvudiv : bv -> bv -> bv.
   
-    axiom bvudivP (bv1 bv2 : bv) : touint bv2 <> 0 =>
+    axiom bvudivP (bv1 bv2 : bv) :
       touint (bvudiv bv1 bv2) = touint bv1 %/ touint bv2.
   end BVUDiv.
   
