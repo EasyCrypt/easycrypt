@@ -755,6 +755,7 @@ let umod (a : reg) (b : reg) : reg =
   ite (iszero b) a (uextend ~size:m (snd (udiv_ a b)))
 
 (* -------------------------------------------------------------------- *)
+(* The remainder of the truncated division: it has the sign of [s] *)
 let srem (s : reg) (t : reg) : reg =
   let msb_s, _ = split_msb s in
   let msb_t, _ = split_msb t in
@@ -762,8 +763,8 @@ let srem (s : reg) (t : reg) : reg =
   mux2_2reg
     ~k00:(    (umod (    s) (    t)))
     ~k10:(opp (umod (opp s) (    t)))
-    ~k01:(opp (umod (    s) (opp t)))
-    ~k11:(    (umod (opp s) (opp t)))
+    ~k01:(    (umod (    s) (opp t)))
+    ~k11:(opp (umod (opp s) (opp t)))
     (msb_s, msb_t)
 
 (* -------------------------------------------------------------------- *)
