@@ -726,11 +726,12 @@ let udiv_ (a : reg) (b : reg) : reg * reg =
   ) ([||], Array.make n false_) (Array.rev a)
 
 (* -------------------------------------------------------------------- *)
+(* The quotient by zero is zero *)
 let udiv (a : reg) (b : reg) : reg =
   let m = max (Array.length a) (Array.length b) in
   let a = uextend ~size:m a in
   let b = uextend ~size:m b in
-  ite (iszero b) a (fst (udiv_ a b))
+  ite (iszero b) (Array.make m false_) (fst (udiv_ a b))
 
 (* -------------------------------------------------------------------- *)
 let sdiv (s : reg) (t : reg) : reg =
@@ -745,15 +746,13 @@ let sdiv (s : reg) (t : reg) : reg =
     (msb_s, msb_t)
 
 (* -------------------------------------------------------------------- *)
+(* The remainder by zero is the dividend *)
 let umod (a : reg) (b : reg) : reg =
   let m = max (Array.length a) (Array.length b) in
   let a = uextend ~size:m a in
   let b = uextend ~size:m b in
 
-  ite
-    (iszero b)
-    (Array.map (fun _ -> false_) b)
-    (uextend ~size:m (snd (udiv_ a b)))
+  ite (iszero b) a (uextend ~size:m (snd (udiv_ a b)))
 
 (* -------------------------------------------------------------------- *)
 let srem (s : reg) (t : reg) : reg =
