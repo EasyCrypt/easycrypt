@@ -120,11 +120,11 @@ let resolve_tindex (ue : unienv) : tindex -> tindex =
    [~transactional:false] deliberately KEEPS the partial assignments:
    the failure-classification path runs on a throwaway unienv and
    reads them back for diagnostics ("inferred as 'a = int"). *)
-let unify_core ?(transactional = true) (env : EcEnv.env) (ue : unienv) (pb : pb) =
+let rec unify_core ?(transactional = true) (env : EcEnv.env) (ue : unienv) (pbs : pb list) =
   let saved = !ue in
-  let failure () = raise (UnificationFailure pb) in
+  let failure () = raise (UnificationFailure (List.hd pbs)) in
 
-  let pb_q = let x = Queue.create () in Queue.push pb x; x in
+  let pb_q = let x = Queue.create () in List.iter (fun pb -> Queue.push pb x) pbs; x in
   let push p = Queue.push p pb_q in
 
   let get_uf  ()  = (!ue).ue_uf in
@@ -259,12 +259,17 @@ let unify_core ?(transactional = true) (env : EcEnv.env) (ue : unienv) (pb : pb)
             | Tconstr (p1, ta1), Tconstr (p2, ta2) when EcPath.p_equal p1 p2 ->
                 if List.compare_lengths ta1.indices ta2.indices <> 0 then failure ();
                 if List.compare_lengths ta1.types ta2.types <> 0 then failure ();
-                List.iter2
-                  (fun i1 i2 -> push (`IxUni (i1, i2)))
-                  ta1.indices ta2.indices;
-                List.iter2
-                  (fun t1 t2 -> push (`TyUni (t1, t2)))
-                  ta1.types ta2.types
+                let args =
+                     List.map2 (fun i1 i2 -> `IxUni (i1, i2)) ta1.indices ta2.indices
+                   @ List.map2 (fun t1 t2 -> `TyUni (t1, t2)) ta1.types ta2.types in
+                if not (EcEnv.Ty.defined p1 env) then List.iter push args
+                else if args <> [] then begin
+                  (* Distinct arguments may still unfold to the same type. *)
+                  try unify_core env ue args
+                  with UnificationFailure _ ->
+                    push (`TyUni (EcEnv.Ty.unfold p1 ta1 env,
+                                  EcEnv.Ty.unfold p2 ta2 env))
+                end
 
             | Tconstr (p, lt), _ when EcEnv.Ty.defined p env ->
                 push (`TyUni (EcEnv.Ty.unfold p lt env, t2))
@@ -596,13 +601,13 @@ end
 
 (* -------------------------------------------------------------------- *)
 let unify (env : EcEnv.env) (ue : unienv) (t1 : ty) (t2 : ty) =
-  unify_core env ue (`TyUni (t1, t2))
+  unify_core env ue [`TyUni (t1, t2)]
 
 (* Index unification — same engine, different problem kind. Used by
    the matching engine to match [Tconstr (p, {indices=...; types=...})]
    patterns where indices may carry univars. *)
 let unify_idx (env : EcEnv.env) (ue : unienv) (i1 : tindex) (i2 : tindex) =
-  unify_core env ue (`IxUni (i1, i2))
+  unify_core env ue [`IxUni (i1, i2)]
 
 (* -------------------------------------------------------------------- *)
 let tfun_expected ue ?retty psig =
@@ -668,7 +673,7 @@ let classify_application
   let whnf ty = EcEnv.ty_hnorm (resolve ty) env in
 
   let unify env ue t1 t2 =
-    unify_core ~transactional:false env ue (`TyUni (t1, t2)) in
+    unify_core ~transactional:false env ue [`TyUni (t1, t2)] in
 
   let rec peel i cur args =
     match args with
