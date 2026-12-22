@@ -1311,7 +1311,7 @@ module BVOps = struct
     | {kind = `Div ((_, Some size), false)} -> binop size C.udiv
     | {kind = `Div ((_, Some size), true)} -> binop size C.sdiv
     | {kind = `Rem ((_, Some size), false)} -> binop size C.umod
-    | {kind = `Rem ((_, Some size), true)} -> binop size C.smod
+    | {kind = `Rem ((_, Some size), true)} -> binop size C.srem
     | {kind = `Shl (_, Some size)} -> binop size (C.shift ~side:`L ~sign:`L)
     | {kind = `Shr ((_, Some size), false)} ->
       binop size (C.shift ~side:`R ~sign:`L)
