@@ -917,8 +917,10 @@ let reduce_user_gen simplify ri env hyps f =
                 | Some v' ->
                     if not (EcAst.tindex_equal v v') then raise NotReducible
                 | None ->
+                    let fv =
+                      oget ~exn:NotReducible (EcCoreFol.f_of_tindex_opt v) in
                     iv := Mid.add k v !iv;
-                    check_pv k (EcCoreFol.f_of_tindex v) in
+                    check_pv k fv in
 
       (* Pattern types may mention idxvars bound at DEEPER nodes, so
          their unification is deferred until the walk has built the
