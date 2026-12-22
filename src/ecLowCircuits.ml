@@ -1096,6 +1096,9 @@ module BVOps = struct
         lowcircerror
           (CircConstructorInvalidArguments (Get {bitstring_size = n; index = i}))
     end
+    | {cval = {type_ = CBitstring _}; inputs} ->
+      (* a bit out of range is false *)
+      {cval = {reg = C.Reg.singleton C.false_; type_ = cbool}; inputs}
     | _ -> assert false (* programming error *)
 
   let circuit_of_parametric_bvop (op : EcDecl.crb_bvoperator) (args : arg list)
