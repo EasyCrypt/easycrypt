@@ -789,17 +789,19 @@ let eta_expand bd f ty =
    [k := term - b] when the term's canonical constant part is at
    least [b]).  [tindex_of_canonical] puts the constant first, so
    these three shapes are exactly the affine single-variable
-   fragment in normal form. *)
+   fragment in normal form.  Any other index is only checked, once the
+   variables it mentions are bound by affine patterns. *)
 type idx_pattern =
   | IPconst
   | IPaffine of EcIdent.t * EcBigInt.zint
+  | IPcheck
 
-let classify_idx_pattern (ti : EcAst.tindex) : idx_pattern option =
+let classify_idx_pattern (ti : EcAst.tindex) : idx_pattern =
   match ti with
-  | TIConst _ -> Some IPconst
-  | TIVar k -> Some (IPaffine (k, EcBigInt.zero))
-  | TIAdd (TIConst b, TIVar k) -> Some (IPaffine (k, b))
-  | _ -> None
+  | TIConst _ -> IPconst
+  | TIVar k -> IPaffine (k, EcBigInt.zero)
+  | TIAdd (TIConst b, TIVar k) -> IPaffine (k, b)
+  | _ -> IPcheck
 
 (* [term - b] over the naturals, on canonical forms: defined iff the
    canonical constant part of [term] is at least [b]. *)
@@ -904,12 +906,13 @@ let reduce_user_gen simplify ri env hyps f =
          occurrences of the same idxvar are checked consistent by
          [check_pv], in either binding order. *)
       let iv = ref (Mid.empty : EcAst.tindex Mid.t) in
+      let ichecks = ref ([] : (EcAst.tindex * EcAst.tindex) list) in
       let match_index (ti : EcAst.tindex) (ptn : EcAst.tindex) =
         match classify_idx_pattern ptn with
-        | None -> assert false (* enforced at compilation *)
-        | Some IPconst ->
+        | IPcheck -> ichecks := (ti, ptn) :: !ichecks
+        | IPconst ->
             if not (EcAst.tindex_equal ptn ti) then raise NotReducible
-        | Some (IPaffine (k, b)) ->
+        | IPaffine (k, b) ->
             match subtract_const ti b with
             | None -> raise NotReducible
             | Some v ->
@@ -954,6 +957,11 @@ let reduce_user_gen simplify ri env hyps f =
       doit f rule.R.rl_ptn;
 
       let ivsubst = Fsubst.f_subst_init ~freshen:false ~idx:!iv () in
+
+      List.iter (fun (ti, ptn) ->
+        if not (EcAst.tindex_equal ti (EcCoreSubst.tindex_subst ivsubst ptn)) then
+          raise NotReducible)
+        !ichecks;
 
       List.iter (fun (tys, tys') ->
         let tys' = List.map (Tvar.subst tvi) tys' in
@@ -1912,7 +1920,6 @@ module User = struct
     | MissingIdxVarInLhs of EcIdent.t
     | NotAnEq
     | NotFirstOrder
-    | IdxNotAffine
     | RuleDependsOnMemOrModule
     | HeadedByVar
 
@@ -1936,9 +1943,6 @@ module User = struct
         "the lemma is not an (in)equation"
     | NotFirstOrder ->
         "the left-hand side is not a first-order pattern"
-    | IdxNotAffine ->
-        "index arguments in the left-hand side must be a constant, an \
-         index variable `k', or `k + b' with `b' a constant"
     | RuleDependsOnMemOrModule ->
         "the lemma depends on a memory or a module"
     | HeadedByVar ->
@@ -2034,10 +2038,6 @@ module User = struct
           match EcFol.destr_app f with
           | { f_node = Fop (p, ta) }, args ->
               let ixs = List.map EcAst.tindex_normalize ta.indices in
-              List.iter (fun ti ->
-                if classify_idx_pattern ti = None then
-                  raise (InvalidUserRule IdxNotAffine))
-                ixs;
               R.Rule (`Op (p, ixs, ta.types), List.map rule args)
           | { f_node = Ftuple args }, [] ->
               R.Rule (`Tuple, List.map rule args)
@@ -2071,7 +2071,7 @@ module User = struct
                   let lixvars =
                     List.fold_left (fun acc ti ->
                       match classify_idx_pattern ti with
-                      | Some (IPaffine (k, _)) -> Sid.add k acc
+                      | IPaffine (k, _) -> Sid.add k acc
                       | _ -> acc)
                       cst.cst_ix_vs ixs in
                   ltyvars, lixvars

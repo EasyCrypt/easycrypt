@@ -66,14 +66,12 @@ proof. by simplify. qed.
 fail lemma tdup_nofire : dd[:3, 4] = 0 by simplify.
 
 (* ------------------------------------------------------------------ *)
-(* Declaration-time rejections.  The messages (asserted manually --
+(* Declaration-time rejections.  The message (asserted manually --
    hierror embeds locations, so [expect fail] cannot exact-match):
-   - "index arguments in the left-hand side must be a constant, an
-      index variable `k', or `k + b' with `b' a constant"
    - "index variable `n' is not bound by an index position of the
       left-hand side" *)
 
-(* out of the affine fragment *)
+(* out of the affine fragment, and not bound elsewhere *)
 op q {k} : int.
 axiom qE {n} : q[:2 * n] = 0.
 fail hint simplify qE.

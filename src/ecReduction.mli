@@ -48,7 +48,6 @@ module User : sig
     | MissingIdxVarInLhs of EcIdent.t
     | NotAnEq
     | NotFirstOrder
-    | IdxNotAffine
     | RuleDependsOnMemOrModule
     | HeadedByVar
 
