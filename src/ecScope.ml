@@ -216,6 +216,18 @@ module Check_mode = struct
 
   let set_fullcheck options =
     GenOptions.set options oid (Check `Forced)
+
+  (* Unconditional read/write of the mode, for a caller that wants to
+     turn checking off and later put back exactly what was there.
+     [set_checkproof] cannot do it: it is a toggle between [`On] and
+     [`Off] and silently ignores [`Forced]. *)
+  let get options =
+    match GenOptions.get options oid with
+    | Check mode -> mode
+    | _          -> `On
+
+  let set options (mode : mode) =
+    GenOptions.set options oid (Check mode)
 end
 
 (* -------------------------------------------------------------------- *)
@@ -502,6 +514,10 @@ let goal (scope : scope) =
 (* -------------------------------------------------------------------- *)
 let xgoal (scope : scope) =
   scope.sc_pr_uc
+
+(* -------------------------------------------------------------------- *)
+let set_xgoal (scope : scope) (puc : proof_uc) =
+  { scope with sc_pr_uc = Some puc }
 
 (* -------------------------------------------------------------------- *)
 let dump_why3 (scope : scope) (filename : string) =
@@ -796,6 +812,15 @@ module Prover = struct
   (* -------------------------------------------------------------------- *)
   let check_proof scope b =
     { scope with sc_options = Check_mode.set_checkproof scope.sc_options b }
+
+  (* -------------------------------------------------------------------- *)
+  type check_mode = Check_mode.mode
+
+  let get_check_mode scope =
+    Check_mode.get scope.sc_options
+
+  let set_check_mode scope (mode : check_mode) =
+    { scope with sc_options = Check_mode.set scope.sc_options mode }
 end
 
 (* -------------------------------------------------------------------- *)
@@ -2054,6 +2079,31 @@ module Theory = struct
           Mrqd.add (rqd_key ri) (oget cth, rqs) new_.sc_loaded; } in
     bump_prelude (require_loaded ri scope)
 
+  (* The elaborated theories this scope holds, and the seeding of a
+     fresh scope with theories elaborated in an earlier one.
+
+     [sc_loaded] is what spares a session the cost of reading a theory
+     twice: [require] consults it before it runs a loader. It is per
+     scope, so it dies with the scope -- and a front-end that rebuilds
+     the scope to reload a file (the LLM REPL's LOAD does) pays every
+     [require] again, which on a development of any size is the whole
+     cost of the reload. These two let a caller carry the table across
+     that rebuild. Whether the theories are still the ones the files on
+     disk describe is the caller's to answer: nothing here re-reads a
+     file, and [seed] believes what it is given. *)
+  let loaded (scope : scope) (ri : required_info) : (thloaded * required) option =
+    Mrqd.find_opt (rqd_key ri) scope.sc_loaded
+
+  let seed_loaded (scope : scope)
+      (entries : (required_info * (thloaded * required)) list) : scope
+  =
+    assert (scope.sc_pr_uc = None);
+    let sc_loaded =
+      List.fold_left
+        (fun loaded (ri, entry) -> Mrqd.add (rqd_key ri) entry loaded)
+        scope.sc_loaded entries
+    in { scope with sc_loaded }
+
   let require (scope : scope) ((name, mode) : required_info * thmode) loader =
     assert (scope.sc_pr_uc = None);
 
@@ -2063,7 +2113,12 @@ module Theory = struct
       else scope
     end else
       match Mrqd.find_opt (rqd_key name) scope.sc_loaded with
-      | Some _ -> require_loaded name scope
+      (* [bump_prelude], as on the loading path below: while the scope
+         is still the prelude's, every require it takes has to move the
+         snapshot [for_loading] later rewinds to. The loading path has
+         always done it, this one never had to -- nothing reached it
+         during the prelude -- and a seeded [sc_loaded] does. *)
+      | Some _ -> bump_prelude (require_loaded name scope)
       | None ->
         try
           let imported = require_start scope name mode in
