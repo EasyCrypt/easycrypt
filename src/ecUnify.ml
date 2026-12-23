@@ -71,11 +71,11 @@ module UnifyCore = struct
 end
 
 (* -------------------------------------------------------------------- *)
-let unify_core (env : EcEnv.env) (uf : UF.t) pb =
-  let failure () = raise (UnificationFailure pb) in
+let rec unify_core (env : EcEnv.env) (uf : UF.t) (pbs : pb list) =
+  let failure () = raise (UnificationFailure (List.hd pbs)) in
 
   let uf = ref uf in
-  let pb = let x = Queue.create () in Queue.push pb x; x in
+  let pb = let x = Queue.create () in List.iter (Queue.push^~ x) pbs; x in
 
   let ocheck i t =
     let i   = UF.find i !uf in
@@ -144,7 +144,17 @@ let unify_core (env : EcEnv.env) (uf : UF.t) pb =
 
             | Tconstr (p1, lt1), Tconstr (p2, lt2) when EcPath.p_equal p1 p2 ->
                 if List.length lt1 <> List.length lt2 then failure ();
-                List.iter2 (fun t1 t2 -> Queue.push (`TyUni (t1, t2)) pb) lt1 lt2
+                let args = List.map2 (fun t1 t2 -> `TyUni (t1, t2)) lt1 lt2 in
+                if not (EcEnv.Ty.defined p1 env) then
+                  List.iter (Queue.push^~ pb) args
+                else begin
+                  (* On failure, [!uf] still is the state before the attempt. *)
+                  try uf := unify_core env !uf args
+                  with UnificationFailure _ ->
+                    Queue.push
+                      (`TyUni (EcEnv.Ty.unfold p1 lt1 env,
+                               EcEnv.Ty.unfold p2 lt2 env)) pb
+                end
 
             | Tconstr (p, lt), _ when EcEnv.Ty.defined p env ->
                 Queue.push (`TyUni (EcEnv.Ty.unfold p lt env, t2)) pb
@@ -316,7 +326,7 @@ end
 
 (* -------------------------------------------------------------------- *)
 let unify (env : EcEnv.env) (ue : unienv) (t1 : ty) (t2 : ty) =
-  let uf = unify_core env (!ue).ue_uf (`TyUni (t1, t2)) in
+  let uf = unify_core env (!ue).ue_uf [`TyUni (t1, t2)] in
   ue := { !ue with ue_uf = uf; }
 
 (* -------------------------------------------------------------------- *)
