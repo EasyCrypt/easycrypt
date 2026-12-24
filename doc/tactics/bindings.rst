@@ -304,7 +304,11 @@ Arithmetic (one ``BV`` argument):
 ``add``, ``sub``, ``mul``, ``opp``
   signed-wrap arithmetic on bitvectors of size ``n``.
 ``udiv``, ``urem``, ``sdiv``, ``srem``
-  unsigned and signed division and remainder.
+  unsigned and signed division and remainder. The signed operations
+  truncate toward zero, so the remainder has the sign of the
+  dividend. The quotient by zero is zero and the remainder by zero is
+  the dividend. The only overflow, ``-2^(n-1)`` divided by ``-1``,
+  wraps around to ``-2^(n-1)``.
 
 Bitwise (one ``BV`` argument):
 

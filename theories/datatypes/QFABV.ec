@@ -144,6 +144,23 @@ theory BVOperators.
   end BVURem.
 
   (* ------------------------------------------------------------------ *)
+  abstract theory BVSDiv.
+    clone import BV.
+
+    op bvsdiv : bv -> bv -> bv.
+
+    (* Truncated division; the quotient by zero is zero and the only
+       overflow, -2^(size-1) by -1, wraps around *)
+    op sdiv (i1 i2 : int) =
+      let s = if (i1 < 0) = (i2 < 0) then 1 else -1 in
+      let q = s * (`|i1| %/ `|i2|) in
+      if 2 ^ (size - 1) <= q then q - 2^size else q.
+
+    axiom bvsdivP (bv1 bv2 : bv) :
+      tosint (bvsdiv bv1 bv2) = sdiv (tosint bv1) (tosint bv2).
+  end BVSDiv.
+
+  (* ------------------------------------------------------------------ *)
   abstract theory BVSRem.
     clone import BV.
    
