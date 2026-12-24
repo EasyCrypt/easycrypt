@@ -32,7 +32,6 @@ abstract theory BV.
     touint bv = bs2int (tolist bv).
 
   axiom tosintP (bv : bv) :
-    (size = 1) \/
     let v = bs2int (tolist bv) in
     if (msb bv) then
       tosint bv = v - 2^size

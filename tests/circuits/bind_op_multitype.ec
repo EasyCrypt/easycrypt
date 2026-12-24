@@ -1,6 +1,6 @@
 (* Extracted from doc/tactics/bindings.rst -- "Operator Binding Example (multi-type)". *)
 
-require import AllCore List QFABV.
+require import AllCore List BitEncoding QFABV.
 
 type W8.
 
@@ -30,7 +30,7 @@ realize size_tolist by admit.
 op bool2bits (b : bool) : bool list = [b].
 op bits2bool (b : bool list) : bool = List.nth false b 0.
 op i2b : int -> bool.
-op b2si (b : bool) = 0.
+op b2si (b : bool) = if b then -1 else 0.
 
 bind bitstring bool2bits bits2bool b2i b2si i2b bool 1.
 realize gt0_size by done.
@@ -38,7 +38,7 @@ realize size_tolist by auto.
 realize tolistP by auto.
 realize oflistP by rewrite /bool2bits /bits2bool; smt(size_eq1).
 realize touintP by admit.
-realize tosintP by done.
+realize tosintP by case=> @/msb @/b2si @/bool2bits /=; rewrite BS2Int.bs2int_cons BS2Int.bs2int_nil /= /b2i ?expr1.
 realize ofintP by admit.
 
 op "_.[_]" : W8 -> int -> bool.
