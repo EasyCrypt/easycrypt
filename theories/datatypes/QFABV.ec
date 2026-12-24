@@ -591,9 +591,22 @@ theory BVOperators.
       proof size_ok by exact/size_ok.
 
     lemma a2bK : cancel bva2b bvb2a.
-    proof. admitted.
+    proof.
+    move=> a; apply/A.eqP => i rgi.
+    have inj2: injective BV2.tolist.
+    + by move=> x y eq; rewrite -(BV2.tolistP x) eq BV2.tolistP.
+    have := b2aP (bva2b a); rewrite -a2bP.
+    move/(congr1 (BitChunking.chunk BV2.size)).
+    rewrite !BitChunking.flattenK ?BV2.gt0_size;
+      1,2: by move=> b /mapP [x [_ ->]]; rewrite BV2.size_tolist.
+    move/(inj_map _ inj2); rewrite !A.tolistP.
+    by move/(congr1 (fun s => nth witness s i)); rewrite /= !nth_mkseq // => ->.
+    qed.
 
-    lemma b2aK : cancel bva2b bvb2a.
-    proof. admitted.
+    lemma b2aK : cancel bvb2a bva2b.
+    proof.
+    move=> bv; have := a2bP (bvb2a bv); rewrite -b2aP.
+    by move/(congr1 BV1.oflist); rewrite !BV1.tolistP => <-.
+    qed.
   end A2B2A.
 end BVOperators.
