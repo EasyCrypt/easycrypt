@@ -402,6 +402,24 @@ theory BVOperators.
       => take BV2.size (drop (base * BV2.size) (BV1.tolist bv)) = BV2.tolist (bvaextract bv base).
   end BVAExtract.
 
+  (* ------------------------------------------------------------------ *)
+  (* Extraction where the offset is counted in units of [BV3.size] bits
+     (e.g. byte offsets into a byte array bound as a bitstring). *)
+  abstract theory BVUExtract.
+    clone BV as BV1.
+    clone BV as BV2.
+    clone BV as BV3.
+
+    axiom [bydone] le_size : BV2.size <= BV1.size.
+
+    op bvuextract : BV1.bv -> int -> BV2.bv.
+
+    axiom bvuextractP (bv : BV1.bv) (base : int) :
+         0 <= base
+      => base * BV3.size + BV2.size <= BV1.size
+      => take BV2.size (drop (base * BV3.size) (BV1.tolist bv)) = BV2.tolist (bvuextract bv base).
+  end BVUExtract.
+
 (* ------------------------------------------------------------------ *)
   abstract theory BVInsert.
     clone BV as BV1.
@@ -420,6 +438,47 @@ theory BVOperators.
       BV1.size
         = BV1.tolist (bvinsert bv base bvins).
   end BVInsert.
+
+(* ------------------------------------------------------------------ *)
+  (* Insertion where the offset is counted in units of [BV3.size] bits
+     (e.g. byte offsets into a byte array bound as a bitstring). *)
+  abstract theory BVUInsert.
+    clone BV as BV1.
+    clone BV as BV2.
+    clone BV as BV3.
+
+    axiom [bydone] le_size : BV2.size <= BV1.size.
+
+    op bvuinsert : BV1.bv -> int -> BV2.bv -> BV1.bv.
+
+    axiom bvuinsertP (bv : BV1.bv) (base : int) (bvins: BV2.bv) :
+         0 <= base
+      => base * BV3.size + BV2.size <= BV1.size
+      =>
+    let orig = BV1.tolist bv in
+    let new = BV2.tolist bvins in
+    let off = base * BV3.size in
+      List.mkseq (fun i => if i < off || off + BV2.size <= i
+      then List.nth witness orig i
+      else List.nth witness new (i - off))
+      BV1.size
+        = BV1.tolist (bvuinsert bv base bvins).
+  end BVUInsert.
+
+  (* ------------------------------------------------------------------ *)
+  (* Bitstring built from a list of bitstrings: the concatenation of     *)
+  (* the elements (first element in the low bits), zero-padded or        *)
+  (* truncated to [BV1.size] bits.                                       *)
+  abstract theory BVOfList.
+    clone BV as BV1.
+    clone BV as BV2.
+
+    op bvoflist : BV2.bv list -> BV1.bv.
+
+    axiom bvoflistP (l : BV2.bv list) :
+      BV1.tolist (bvoflist l)
+      = take BV1.size (flatten (map BV2.tolist l) ++ nseq BV1.size false).
+  end BVOfList.
 
 (* ------------------------------------------------------------------ *)
   abstract theory BVGet.

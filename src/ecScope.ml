@@ -3015,6 +3015,9 @@ module Circuit = struct
   let add_bvoperator (scope : scope) (local : is_local) (op : pbind_bvoperator) : scope =
     let env = env scope in
 
+    (* Offset unit of the bit-indexed extract/insert variants: one bit *)
+    let bs_bit : EcDecl.binding_size = (f_int BI.one, Some 1) in
+
     let (kind, sig_, subname) : (_ -> EcDecl.bv_opkind) * _ * _ =
       match unloc op.name with
       | "add"  -> (fun sz -> `Add  (as_seq1 sz       )), [`BV None], "Add"
@@ -3075,16 +3078,24 @@ module Circuit = struct
         mk, [`BV None; `BV None], "Truncate"
 
       | "insert" ->
-        let mk sz = let sz1, sz2 = as_seq2 sz in `Insert (sz1, sz2) in
-        mk, [`BV None; `BV None], "Insert" 
+        let mk sz = let sz1, sz2 = as_seq2 sz in `Insert (sz1, sz2, bs_bit) in
+        mk, [`BV None; `BV None], "Insert"
+
+      | "uinsert" ->
+        let mk sz = let sz1, sz2, sz3 = as_seq3 sz in `Insert (sz1, sz2, sz3) in
+        mk, [`BV None; `BV None; `BV None], "UInsert"
 
       | "extract" ->
-        let mk sz = let sz1, sz2 = as_seq2 sz in `Extract (sz1, sz2, false) in
+        let mk sz = let sz1, sz2 = as_seq2 sz in `Extract (sz1, sz2, bs_bit) in
         mk, [`BV None; `BV None], "Extract"
 
       | "aextract" ->
-        let mk sz = let sz1, sz2 = as_seq2 sz in `Extract (sz1, sz2, true) in
+        let mk sz = let sz1, sz2 = as_seq2 sz in `Extract (sz1, sz2, sz2) in
         mk, [`BV None; `BV None], "AExtract"
+
+      | "uextract" ->
+        let mk sz = let sz1, sz2, sz3 = as_seq3 sz in `Extract (sz1, sz2, sz3) in
+        mk, [`BV None; `BV None; `BV None], "UExtract"
 
       | "asliceget" ->
         let mk sz = let sz1, sz2, arr_sz = as_seq3 sz in `ASliceGet ((arr_sz, sz1), sz2) in
@@ -3097,6 +3108,10 @@ module Circuit = struct
       | "concat" ->
         let mk sz = let sz1, sz2, sz3 = as_seq3 sz in  `Concat (sz1, sz2, sz3) in
         mk, [`BV None; `BV None; `BV None], "Concat"
+
+      | "oflist" ->
+        let mk sz = let sz1, sz2 = as_seq2 sz in `BvOfList (sz1, sz2) in
+        mk, [`BV None; `BV None], "OfList"
 
       | "a2b" ->
         let mk sz =

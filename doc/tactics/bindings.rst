@@ -336,11 +336,23 @@ Size manipulation (``BV & BV`` — source and target sizes):
   zero- and sign-extension to a wider bitvector.
 ``truncate``
   truncation to a narrower bitvector.
-``insert``, ``extract``, ``aextract``
-  insert/extract a sub-bitvector; ``aextract`` is the
-  arithmetic-extracting variant.
+``insert``, ``extract``
+  insert/extract a sub-bitvector at a given bit offset.
+``aextract``
+  aligned extraction: the offset is counted in units of the target
+  width (offset ``i`` reads bits ``i*n .. i*n+n-1`` for a target of
+  size ``n``).
+``uextract``, ``uinsert`` (``BV & BV & BV`` — source, target/inserted, unit)
+  as ``extract``/``insert``, but the integer offset is counted in units
+  of the width of the third bitstring type. Typical use: byte-offset
+  accessors over a byte array bound as an ``8*N``-bit bitstring, with
+  the byte type as the unit.
 ``concat`` (``BV & BV & BV``)
   concatenation of two bitvectors.
+``oflist`` (``BV & BV`` — target, element)
+  bitvector built from a list of bitvectors: the concatenation of the
+  elements (first element in the low bits), zero-padded or truncated
+  to the target size. Only explicit list literals are translated.
 
 Bit-level indexing:
 
@@ -353,6 +365,9 @@ Array primitives:
 
 ``ainit`` (``BV & A``)
   build an array of bitvectors from a function ``int -> BV``.
+``painit`` (``A``)
+  polymorphic array ``init`` from a function ``int -> 'a``; the element
+  width is only fixed at each translation site.
 ``asliceget`` (``BV & BV & A``), ``asliceset`` (``BV & BV & A``)
   read/write a sub-bitvector slice spanning array cells.
 ``a2b`` (``BV & BV & A``), ``b2a`` (``BV & BV & A``)
